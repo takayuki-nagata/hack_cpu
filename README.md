@@ -105,6 +105,19 @@ make test-hack             # Test Standalone Hack 16-bit CPU Core
 make test-rv32i            # Test Standalone RISC-V 32-bit CPU Core
 ```
 
+### Lean 4 Formal Verification & Model-RTL Differential Testing
+
+Requires [Lean 4 (`elan`)](https://lean-lang.org/) matching `formal/lean-toolchain` and `ghdl`:
+
+```bash
+make formal-build           # Check all Lean 4 ISA proofs (BitVec + bv_decide) and build vector generator
+make formal-gen             # Generate golden test traces from the proven Lean 4 models
+make test-formal-hack       # Run Hack 16-bit ALU/Decode/CPU differential tests against RTL
+make test-formal-rv32i-unit # Run RV32I ALU/Decode differential tests against RTL
+make test-formal-rv32i      # Run RV32I ALU/Decode/CPU differential tests against RTL
+make test-formal-unified    # Run Unified dual-ISA CPU differential test against RTL
+```
+
 ---
 
 ## Waveform Inspection
