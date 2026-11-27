@@ -10,3 +10,7 @@ import HackCpuFormal.Rv32i.Decode
 import HackCpuFormal.Rv32i.Csrs
 import HackCpuFormal.Rv32i.Cpu
 import HackCpuFormal.Rv32i.Vectors
+import HackCpuFormal.Unified.ModeDetector
+import HackCpuFormal.Unified.Cpu
+import HackCpuFormal.Unified.Refinement
+import HackCpuFormal.Unified.Vectors

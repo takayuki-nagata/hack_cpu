@@ -1,5 +1,6 @@
 import HackCpuFormal.Hack.Vectors
 import HackCpuFormal.Rv32i.Vectors
+import HackCpuFormal.Unified.Vectors
 
 private def writeLines (path : System.FilePath) (lines : List String) : IO Unit := do
   let content := String.intercalate "\n" lines ++ "\n"
@@ -20,3 +21,6 @@ def main (args : List String) : IO Unit := do
     writeLines (outDir / "rv32i_alu.vec") HackCpuFormal.Rv32i.genAluVectors
     writeLines (outDir / "rv32i_decode.vec") HackCpuFormal.Rv32i.genDecodeVectors
     writeLines (outDir / "rv32i_cpu.vec") HackCpuFormal.Rv32i.genCpuTrace
+  if target == "all" || target == "unified" then
+    IO.println "[gen-vectors] Generating Unified dual-ISA golden traces..."
+    writeLines (outDir / "unified_cpu.vec") HackCpuFormal.Unified.genUnifiedTrace

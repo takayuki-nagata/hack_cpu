@@ -6,7 +6,7 @@ RTL_HACK = rtl/hack/decode.vhd rtl/hack/alu.vhd rtl/hack/cpu.vhd
 RTL_RV32I = rtl/rv32i/rv32i_types.vhd rtl/rv32i/rv32i_regfile.vhd rtl/rv32i/rv32i_alu.vhd rtl/rv32i/rv32i_decode.vhd rtl/rv32i/rv32i_csrs.vhd
 RTL_UNIFIED = $(RTL_RV32I) rtl/unified/auto_mode_detector.vhd rtl/unified/hack_translator.vhd rtl/unified/unified_cpu.vhd
 
-.PHONY: all test test-hack test-rv32i test-csr test-unified test-compliance test-arch-compliance test-alu test-decode test-cpu formal-build formal-gen test-formal-hack test-formal-rv32i test-formal clean wave
+.PHONY: all test test-hack test-rv32i test-csr test-unified test-compliance test-arch-compliance test-alu test-decode test-cpu formal-build formal-gen test-formal-hack test-formal-rv32i test-formal-unified test-formal clean wave
 
 all: test
 
@@ -85,7 +85,12 @@ test-formal-rv32i: formal-gen
 	$(GHDL) -e $(GHDLFLAGS) rv32i_cpu_diff_tb
 	$(GHDL) -r $(GHDLFLAGS) rv32i_cpu_diff_tb
 
-test-formal: test-formal-hack test-formal-rv32i
+test-formal-unified: formal-gen
+	$(GHDL) -a $(GHDLFLAGS) $(RTL_UNIFIED) testbench/formal/unified_cpu_diff_tb.vhd
+	$(GHDL) -e $(GHDLFLAGS) unified_cpu_diff_tb
+	$(GHDL) -r $(GHDLFLAGS) unified_cpu_diff_tb
+
+test-formal: test-formal-hack test-formal-rv32i test-formal-unified
 
 wave: test-alu
 	gtkwave wave.vcd &
