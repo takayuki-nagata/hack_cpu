@@ -70,6 +70,9 @@ architecture Behavioral of rv32i_cpu is
             rs2_addr : in  std_logic_vector(4 downto 0);
             rd_addr  : in  std_logic_vector(4 downto 0);
             wr_data  : in  std_logic_vector(31 downto 0);
+            we2      : in  std_logic := '0';
+            rd2_addr : in  std_logic_vector(4 downto 0) := (others => '0');
+            wr2_data : in  std_logic_vector(31 downto 0) := (others => '0');
             rs1_data : out std_logic_vector(31 downto 0);
             rs2_data : out std_logic_vector(31 downto 0)
         );
@@ -134,10 +137,10 @@ begin
     data_addr <= alu_result;
     data_out  <= rs2_data;
 
-    -- System instruction decoding
-    is_ecall  <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and imm(11 downto 0) = x"000") else '0';
-    is_ebreak <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and imm(11 downto 0) = x"001") else '0';
-    is_mret   <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and imm(11 downto 0) = x"302") else '0';
+    -- System instruction decoding (bits [31:20] = csr_addr)
+    is_ecall  <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"000") else '0';
+    is_ebreak <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"001") else '0';
+    is_mret   <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"302") else '0';
 
     csr_op    <= funct3 when opcode = OPCODE_SYSTEM else "000";
     csr_wdata <= uimm when (funct3 = FUNCT3_CSRRWI or funct3 = FUNCT3_CSRRSI or funct3 = FUNCT3_CSRRCI) else rs1_data;
@@ -342,7 +345,7 @@ begin
     end process;
 
     -- Register Write Enable & Data Selection (including sub-word loads)
-    process(opcode, funct3, alu_result, data_in, pc_reg)
+    process(opcode, funct3, alu_result, data_in, pc_reg, csr_rdata)
         variable byte_sel : integer range 0 to 3;
         variable load_val : std_logic_vector(31 downto 0);
     begin
