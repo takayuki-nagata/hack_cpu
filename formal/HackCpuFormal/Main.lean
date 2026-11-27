@@ -1,4 +1,5 @@
 import HackCpuFormal.Hack.Vectors
+import HackCpuFormal.Rv32i.Vectors
 
 private def writeLines (path : System.FilePath) (lines : List String) : IO Unit := do
   let content := String.intercalate "\n" lines ++ "\n"
@@ -14,3 +15,8 @@ def main (args : List String) : IO Unit := do
     writeLines (outDir / "hack_alu.vec") HackCpuFormal.Hack.genAluVectors
     writeLines (outDir / "hack_decode.vec") HackCpuFormal.Hack.genDecodeVectors
     writeLines (outDir / "hack_cpu.vec") HackCpuFormal.Hack.genCpuTrace
+  if target == "all" || target == "rv32i" then
+    IO.println "[gen-vectors] Generating RV32I 32-bit golden traces..."
+    writeLines (outDir / "rv32i_alu.vec") HackCpuFormal.Rv32i.genAluVectors
+    writeLines (outDir / "rv32i_decode.vec") HackCpuFormal.Rv32i.genDecodeVectors
+    writeLines (outDir / "rv32i_cpu.vec") HackCpuFormal.Rv32i.genCpuTrace

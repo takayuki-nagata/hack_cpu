@@ -4,3 +4,9 @@ import HackCpuFormal.Hack.Decode
 import HackCpuFormal.Hack.Alu
 import HackCpuFormal.Hack.Cpu
 import HackCpuFormal.Hack.Vectors
+import HackCpuFormal.Rv32i.Types
+import HackCpuFormal.Rv32i.Alu
+import HackCpuFormal.Rv32i.Decode
+import HackCpuFormal.Rv32i.Csrs
+import HackCpuFormal.Rv32i.Cpu
+import HackCpuFormal.Rv32i.Vectors
