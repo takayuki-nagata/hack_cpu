@@ -11,6 +11,11 @@ rv32i_compliance_tb
 rv32i_csr_tb
 build_arch_test/
 
+# Formal verification (Lean 4 & GHDL diff testbenches)
+formal/.lake/
+build_formal/
+*_diff_tb
+
 # Temporary files
 *~
 *.swp

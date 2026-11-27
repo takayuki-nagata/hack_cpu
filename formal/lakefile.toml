@@ -1,0 +1,10 @@
+name = "HackCpuFormal"
+version = "0.1.0"
+defaultTargets = ["HackCpuFormal", "gen-vectors"]
+
+[[lean_lib]]
+name = "HackCpuFormal"
+
+[[lean_exe]]
+name = "gen-vectors"
+root = "HackCpuFormal.Main"
