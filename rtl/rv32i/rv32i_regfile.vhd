@@ -14,6 +14,9 @@ entity rv32i_regfile is
         rs2_addr : in  std_logic_vector(4 downto 0);
         rd_addr  : in  std_logic_vector(4 downto 0);
         wr_data  : in  std_logic_vector(31 downto 0);
+        we2      : in  std_logic := '0';
+        rd2_addr : in  std_logic_vector(4 downto 0) := (others => '0');
+        wr2_data : in  std_logic_vector(31 downto 0) := (others => '0');
         rs1_data : out std_logic_vector(31 downto 0);
         rs2_data : out std_logic_vector(31 downto 0)
     );
@@ -42,14 +45,19 @@ begin
         end if;
     end process;
 
-    -- Write operation (synchronous)
+    -- Write operation (synchronous, dual-write capable for Hack simultaneous A/D writes)
     process(clk)
     begin
         if rising_edge(clk) then
             if reset = '1' then
                 registers <= (others => (others => '0'));
-            elsif we = '1' and unsigned(rd_addr) /= 0 then
-                registers(to_integer(unsigned(rd_addr))) <= wr_data;
+            else
+                if we = '1' and unsigned(rd_addr) /= 0 then
+                    registers(to_integer(unsigned(rd_addr))) <= wr_data;
+                end if;
+                if we2 = '1' and unsigned(rd2_addr) /= 0 then
+                    registers(to_integer(unsigned(rd2_addr))) <= wr2_data;
+                end if;
             end if;
         end if;
     end process;

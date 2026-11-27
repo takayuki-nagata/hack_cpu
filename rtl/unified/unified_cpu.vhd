@@ -42,6 +42,8 @@ architecture Behavioral of unified_cpu is
             rd           : out std_logic_vector(4 downto 0);
             imm          : out std_logic_vector(31 downto 0);
             alu_op       : out std_logic_vector(3 downto 0);
+            op_a_sel     : out std_logic_vector(1 downto 0);
+            op_b_sel     : out std_logic_vector(1 downto 0);
             use_imm      : out std_logic;
             use_mem      : out std_logic;
             we_reg_a     : out std_logic;
@@ -98,6 +100,9 @@ architecture Behavioral of unified_cpu is
             rs2_addr : in  std_logic_vector(4 downto 0);
             rd_addr  : in  std_logic_vector(4 downto 0);
             wr_data  : in  std_logic_vector(31 downto 0);
+            we2      : in  std_logic := '0';
+            rd2_addr : in  std_logic_vector(4 downto 0) := (others => '0');
+            wr2_data : in  std_logic_vector(31 downto 0) := (others => '0');
             rs1_data : out std_logic_vector(31 downto 0);
             rs2_data : out std_logic_vector(31 downto 0)
         );
@@ -124,6 +129,8 @@ architecture Behavioral of unified_cpu is
     signal h_rd         : std_logic_vector(4 downto 0);
     signal h_imm        : std_logic_vector(31 downto 0);
     signal h_alu_op     : std_logic_vector(3 downto 0);
+    signal h_op_a_sel   : std_logic_vector(1 downto 0);
+    signal h_op_b_sel   : std_logic_vector(1 downto 0);
     signal h_use_imm    : std_logic;
     signal h_use_mem    : std_logic;
     signal h_we_reg_a   : std_logic;
@@ -131,6 +138,7 @@ architecture Behavioral of unified_cpu is
     signal h_we_mem     : std_logic;
     signal h_jump_cond  : std_logic_vector(2 downto 0);
     signal h_is_c_instr : std_logic;
+    signal hack_res_32  : std_logic_vector(31 downto 0);
 
     -- RV32I Decoder signals
     signal rv_opcode    : std_logic_vector(6 downto 0);
@@ -149,6 +157,9 @@ architecture Behavioral of unified_cpu is
     signal rf_rd_addr   : std_logic_vector(4 downto 0);
     signal rf_we        : std_logic;
     signal rf_wr_data   : std_logic_vector(31 downto 0);
+    signal rf_we2       : std_logic;
+    signal rf_rd2_addr  : std_logic_vector(4 downto 0);
+    signal rf_wr2_data  : std_logic_vector(31 downto 0);
     signal rf_rs1_data  : std_logic_vector(31 downto 0);
     signal rf_rs2_data  : std_logic_vector(31 downto 0);
 
@@ -182,10 +193,13 @@ architecture Behavioral of unified_cpu is
     signal hack_jump_take : std_logic;
 
 begin
+    -- Sign-extend 16-bit Hack C-instruction result; keep 15-bit zero-extended A-instruction result
+    hack_res_32 <= std_logic_vector(resize(signed(alu_result(15 downto 0)), 32)) when h_is_c_instr = '1' else alu_result;
+
     active_mode <= is_riscv_mode;
     pc_out      <= pc_reg;
     data_addr   <= alu_result when is_riscv_mode = '1' else rf_rs2_data;
-    data_out    <= rf_rs2_data when is_riscv_mode = '1' else alu_result;
+    data_out    <= rf_rs2_data when is_riscv_mode = '1' else hack_res_32;
 
     -- Auto Mode Detector
     mode_det : auto_mode_detector
@@ -205,6 +219,8 @@ begin
             rd         => h_rd,
             imm        => h_imm,
             alu_op     => h_alu_op,
+            op_a_sel   => h_op_a_sel,
+            op_b_sel   => h_op_b_sel,
             use_imm    => h_use_imm,
             use_mem    => h_use_mem,
             we_reg_a   => h_we_reg_a,
@@ -295,6 +311,9 @@ begin
             rs2_addr => rf_rs2_addr,
             rd_addr  => rf_rd_addr,
             wr_data  => rf_wr_data,
+            we2      => rf_we2,
+            rd2_addr => rf_rd2_addr,
+            wr2_data => rf_wr2_data,
             rs1_data => rf_rs1_data,
             rs2_data => rf_rs2_data
         );
@@ -326,27 +345,34 @@ begin
         end if;
     end process;
 
-    -- Hack Jump Evaluation
-    process(h_jump_cond, alu_zero, alu_result)
-        variable is_neg : boolean;
+    -- Hack Jump Evaluation (evaluated on 16-bit Hack ALU result)
+    process(h_jump_cond, hack_res_32)
+        variable is_neg  : boolean;
+        variable is_zero : boolean;
     begin
-        is_neg := (alu_result(31) = '1');
+        is_neg  := (hack_res_32(15) = '1');
+        is_zero := (hack_res_32(15 downto 0) = x"0000");
         hack_jump_take <= '0';
 
         if h_jump_cond(0) = '1' and is_neg then
             hack_jump_take <= '1';
-        elsif h_jump_cond(1) = '1' and alu_zero = '1' then
+        elsif h_jump_cond(1) = '1' and is_zero then
             hack_jump_take <= '1';
-        elsif h_jump_cond(2) = '1' and (not is_neg) and (alu_zero = '0') then
+        elsif h_jump_cond(2) = '1' and (not is_neg) and (not is_zero) then
             hack_jump_take <= '1';
         end if;
     end process;
 
     -- Register Address & Operand Muxing based on Execution Mode
-    process(is_riscv_mode, rv_rs1, rv_rs2, rv_rd, h_rs1, h_rs2, h_rd, h_we_reg_a, h_we_reg_d, alu_result, data_in, rv_opcode, rv_imm, h_use_imm, h_imm, h_use_mem, rf_rs1_data, rf_rs2_data, rv_funct3, rv_funct7, pc_reg, csr_rdata)
+    process(is_riscv_mode, rv_rs1, rv_rs2, rv_rd, h_rs1, h_rs2, h_rd, h_we_reg_a, h_we_reg_d, h_we_mem, h_alu_op, h_op_a_sel, h_op_b_sel, alu_result, hack_res_32, data_in, rv_opcode, rv_imm, h_use_imm, h_imm, h_use_mem, rf_rs1_data, rf_rs2_data, rv_funct3, rv_funct7, pc_reg, csr_rdata)
         variable byte_sel : integer range 0 to 3;
         variable load_val : std_logic_vector(31 downto 0);
+        variable hack_y   : std_logic_vector(31 downto 0);
     begin
+        rf_we2      <= '0';
+        rf_rd2_addr <= "00000";
+        rf_wr2_data <= (others => '0');
+
         if is_riscv_mode = '1' then
             -- RISC-V Mode
             rf_rs1_addr <= rv_rs1;
@@ -363,7 +389,22 @@ begin
                     alu_operand_a <= x"00000000";
                     alu_operand_b <= rv_imm;
                     alu_ctrl      <= ALU_COPY_B;
-                when OPCODE_I_TYPE | OPCODE_LOAD | OPCODE_STORE | OPCODE_JALR =>
+                when OPCODE_I_TYPE =>
+                    alu_operand_a <= rf_rs1_data;
+                    alu_operand_b <= rv_imm;
+                    case rv_funct3 is
+                        when FUNCT3_ADD_SUB => alu_ctrl <= ALU_ADD;
+                        when FUNCT3_SLL     => alu_ctrl <= ALU_SLL;
+                        when FUNCT3_SLT     => alu_ctrl <= ALU_SLT;
+                        when FUNCT3_SLTU    => alu_ctrl <= ALU_SLTU;
+                        when FUNCT3_XOR     => alu_ctrl <= ALU_XOR;
+                        when FUNCT3_SRL_SRA =>
+                            if rv_funct7(5) = '1' then alu_ctrl <= ALU_SRA; else alu_ctrl <= ALU_SRL; end if;
+                        when FUNCT3_OR      => alu_ctrl <= ALU_OR;
+                        when FUNCT3_AND     => alu_ctrl <= ALU_AND;
+                        when others         => alu_ctrl <= ALU_ADD;
+                    end case;
+                when OPCODE_LOAD | OPCODE_STORE | OPCODE_JALR =>
                     alu_operand_a <= rf_rs1_data;
                     alu_operand_b <= rv_imm;
                     alu_ctrl      <= ALU_ADD;
@@ -456,30 +497,36 @@ begin
             -- Hack Mode (16-bit Translation Mode)
             rf_rs1_addr <= h_rs1; -- x2 (D)
             rf_rs2_addr <= h_rs2; -- x1 (A)
-            
-            if h_we_reg_a = '1' then
-                rf_rd_addr <= "00001"; -- x1 (A)
-                rf_we      <= '1';
-            elsif h_we_reg_d = '1' then
-                rf_rd_addr <= "00010"; -- x2 (D)
-                rf_we      <= '1';
+
+            -- Dual write ports support simultaneous A & D writes (e.g. AD=..., AMD=...)
+            rf_rd_addr  <= "00001"; -- x1 (A)
+            rf_we       <= h_we_reg_a;
+            rf_wr_data  <= hack_res_32;
+
+            rf_rd2_addr <= "00010"; -- x2 (D)
+            rf_we2      <= h_we_reg_d;
+            rf_wr2_data <= hack_res_32;
+
+            if h_use_mem = '1' then
+                hack_y := data_in;
             else
-                rf_rd_addr <= "00000";
-                rf_we      <= '0';
+                hack_y := rf_rs2_data; -- A
             end if;
 
-            alu_operand_a <= rf_rs1_data; -- D
-            if h_use_imm = '1' then
-                alu_operand_b <= h_imm;
-            elsif h_use_mem = '1' then
-                alu_operand_b <= data_in;
-            else
-                alu_operand_b <= rf_rs2_data; -- A
-            end if;
+            case h_op_a_sel is
+                when "01"   => alu_operand_a <= hack_y;
+                when "10"   => alu_operand_a <= (others => '0');
+                when others => alu_operand_a <= rf_rs1_data; -- D
+            end case;
 
-            alu_ctrl   <= h_alu_op;
-            rf_wr_data <= alu_result;
-            mem_write  <= h_we_mem;
+            case h_op_b_sel is
+                when "01"   => alu_operand_b <= h_imm;
+                when "10"   => alu_operand_b <= rf_rs1_data; -- D
+                when others => alu_operand_b <= hack_y;
+            end case;
+
+            alu_ctrl  <= h_alu_op;
+            mem_write <= h_we_mem;
         end if;
     end process;
 
