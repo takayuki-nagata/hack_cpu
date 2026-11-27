@@ -1,6 +1,16 @@
-import HackCpuFormal.Common.Prng
+import HackCpuFormal.Hack.Vectors
+
+private def writeLines (path : System.FilePath) (lines : List String) : IO Unit := do
+  let content := String.intercalate "\n" lines ++ "\n"
+  IO.FS.writeFile path content
+  IO.println s!"  wrote {path} ({lines.length} vectors)"
 
 def main (args : List String) : IO Unit := do
-  let outDir := args.headD "build_formal"
+  let outDir : System.FilePath := args.headD "build_formal"
+  let target := (args.drop 1).headD "all"
   IO.FS.createDirAll outDir
-  IO.println s!"gen-vectors initialized (output dir: {outDir})"
+  if target == "all" || target == "hack" then
+    IO.println "[gen-vectors] Generating Hack 16-bit golden traces..."
+    writeLines (outDir / "hack_alu.vec") HackCpuFormal.Hack.genAluVectors
+    writeLines (outDir / "hack_decode.vec") HackCpuFormal.Hack.genDecodeVectors
+    writeLines (outDir / "hack_cpu.vec") HackCpuFormal.Hack.genCpuTrace

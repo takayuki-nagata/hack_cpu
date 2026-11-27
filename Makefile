@@ -6,7 +6,7 @@ RTL_HACK = rtl/hack/decode.vhd rtl/hack/alu.vhd rtl/hack/cpu.vhd
 RTL_RV32I = rtl/rv32i/rv32i_types.vhd rtl/rv32i/rv32i_regfile.vhd rtl/rv32i/rv32i_alu.vhd rtl/rv32i/rv32i_decode.vhd rtl/rv32i/rv32i_csrs.vhd
 RTL_UNIFIED = $(RTL_RV32I) rtl/unified/auto_mode_detector.vhd rtl/unified/hack_translator.vhd rtl/unified/unified_cpu.vhd
 
-.PHONY: all test test-hack test-rv32i test-csr test-unified test-compliance test-arch-compliance test-alu test-decode test-cpu clean wave
+.PHONY: all test test-hack test-rv32i test-csr test-unified test-compliance test-arch-compliance test-alu test-decode test-cpu formal-build formal-gen test-formal-hack test-formal clean wave
 
 all: test
 
@@ -56,9 +56,29 @@ test-unified:
 
 test: test-hack test-rv32i test-csr test-compliance test-unified test-arch-compliance
 
+# --- Lean 4 Formal Verification & Model-RTL Differential Tests ---
+formal-build:
+	cd formal && lake build
+
+formal-gen: formal-build
+	./formal/.lake/build/bin/gen-vectors build_formal all
+
+test-formal-hack: formal-gen
+	$(GHDL) -a $(GHDLFLAGS) rtl/hack/alu.vhd testbench/formal/hack_alu_diff_tb.vhd
+	$(GHDL) -e $(GHDLFLAGS) hack_alu_diff_tb
+	$(GHDL) -r $(GHDLFLAGS) hack_alu_diff_tb
+	$(GHDL) -a $(GHDLFLAGS) rtl/hack/decode.vhd testbench/formal/hack_decode_diff_tb.vhd
+	$(GHDL) -e $(GHDLFLAGS) hack_decode_diff_tb
+	$(GHDL) -r $(GHDLFLAGS) hack_decode_diff_tb
+	$(GHDL) -a $(GHDLFLAGS) $(RTL_HACK) testbench/formal/hack_cpu_diff_tb.vhd
+	$(GHDL) -e $(GHDLFLAGS) hack_cpu_diff_tb
+	$(GHDL) -r $(GHDLFLAGS) hack_cpu_diff_tb
+
+test-formal: test-formal-hack
+
 wave: test-alu
 	gtkwave wave.vcd &
 
 clean:
 	ghdl --clean
-	rm -rf *.o *.cf wave.vcd alu_test decode_test cpu_test rv32i_cpu_tb unified_cpu_tb rv32i_compliance_tb rv32i_csr_tb build_arch_test
+	rm -rf *.o *.cf wave.vcd alu_test decode_test cpu_test rv32i_cpu_tb unified_cpu_tb rv32i_compliance_tb rv32i_csr_tb *_diff_tb build_arch_test build_formal

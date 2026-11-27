@@ -62,7 +62,7 @@ def bvToHex {n : Nat} (v : BitVec n) : String :=
     match k with
     | 0 => acc
     | k' + 1 =>
-      let shift := (digits - 1 - k') * 4
+      let shift := k' * 4
       let nib := (v.toNat >>> shift) &&& 0xF
       go k' (hexDigit nib :: acc)
   String.ofList (go digits []).reverse
