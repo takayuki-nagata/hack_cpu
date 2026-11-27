@@ -1,6 +1,6 @@
 # Hack & RISC-V RV32I VHDL CPU Core Implementation
 
-A modern VHDL-2008 implementation of both the **Nand2Tetris 16-bit Hack CPU**, the **32-bit RISC-V RV32I Processor Core**, and a **Unified Auto-Detection Micro-Op Translation CPU Core** with **100% Official RISC-V Architectural Test Compliance (`riscv-arch-test`)**.
+A modern VHDL-2008 implementation of both the **Nand2Tetris 16-bit Hack CPU**, the **32-bit RISC-V RV32I Processor Core**, and a **Unified Auto-Detection Micro-Op Translation CPU Core** with **100% Official RISC-V Architectural Test Compliance (`riscv-arch-test`)** and **Lean 4 Formal ISA Verification & Model-RTL Differential Testing**.
 
 ---
 
@@ -26,10 +26,19 @@ hack_cpu/
 │   ├── hack/                       # Standalone 16-bit Hack CPU RTL (alu.vhd, decode.vhd, cpu.vhd)
 │   ├── rv32i/                      # Standalone 32-bit RISC-V RV32I CPU RTL (rv32i_types.vhd, etc.)
 │   └── unified/                    # Unified Micro-Op Translation CPU RTL (unified_cpu.vhd, etc.)
+├── formal/                         # Lean 4 Formal ISA Models, Proofs & Golden Vector Generator
+│   ├── lean-toolchain              # Pinned Lean 4 toolchain version
+│   ├── lakefile.toml               # Zero-dependency Lake build configuration
+│   └── HackCpuFormal/              # Executable formal specifications & bv_decide proofs
+│       ├── Common/                 # Deterministic PRNG, boundary values & hex/bin formatters
+│       ├── Hack/                   # Hack 16-bit ISA model, proofs & vector generator
+│       ├── Rv32i/                  # RV32I + Zicsr ISA model, proofs & vector generator
+│       └── Unified/                # Mode detector, Unified model & refinement theorems
 └── testbench/                      # Testbenches
     ├── hack/                       # Hack 16-bit Testbenches
     ├── rv32i/                      # RV32I Testbenches & Compliance Test Suite
-    └── unified/                    # Unified Dual-ISA Testbenches & Memory Loader
+    ├── unified/                    # Unified Dual-ISA Testbenches & Memory Loader
+    └── formal/                     # GHDL std.textio Model-RTL Differential Testbenches
 ```
 
 ---
@@ -57,9 +66,20 @@ Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File
 
 ---
 
+## Formal Verification with Lean 4 (`formal/`)
+
+To verify ISA conformance beyond handwritten testbenches, this repository includes an **Executable Formal Specification & Model-RTL Differential Testing** suite built with **Lean 4** (zero external dependencies, using standard `BitVec` and the built-in SAT bit-blaster `Std.Tactic.BVDecide` / `bv_decide`):
+
+- **Hack 16-bit Core (`formal/HackCpuFormal/Hack/`)**: Machine-checked proofs of all 18 Nand2Tetris ALU operations over the full $2^{16} \times 2^{16}$ input space, `zr`/`ng` mutual exclusion, A-instruction invariants, all 8 jump conditions vs. signed 16-bit comparisons, and all 8 `dest` combinations (including simultaneous `AD`/`AMD` writes).
+- **RV32I + Zicsr Core (`formal/HackCpuFormal/Rv32i/`)**: Machine-checked proofs of 32-bit ALU operations and 5-bit shift masking, immediate alignment/sign-extension (I/S/B/U/J), `x0` hardwired-zero invariant, `JALR` LSB masking, sub-word load zero/sign extension, `misa` read-only invariant, and trap/`MRET` `mstatus.MIE`/`MPIE` transitions.
+- **Unified Dual-ISA Core (`formal/HackCpuFormal/Unified/`)**: Auto mode detector latch invariants and **refinement theorems** proving that the Unified core refines the standalone RV32I and Hack ISA specifications in each mode.
+- **Model-RTL Equivalence (`testbench/formal/`)**: The proven Lean 4 models compile directly to a native golden-oracle CLI (`gen-vectors`) that emits boundary-value, exhaustive-instruction, and seeded-random traces (`.vec`), which GHDL VHDL-2008 testbenches replay cycle-by-cycle against the RTL with zero-mismatch assertions.
+
+---
+
 ## Simulation & Testing with Open Source Tools
 
-This project uses **[GHDL](https://ghdl.github.io/ghdl/)** (VHDL-2008 standard), **[GTKWave](http://gtkwave.sourceforge.net/)**, **[riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test)**, and **[GitHub Actions](https://github.com/features/actions)** for Continuous Integration (CI).
+This project uses **[GHDL](https://ghdl.github.io/ghdl/)** (VHDL-2008 standard), **[Lean 4](https://lean-lang.org/)** (`elan` / `lake`), **[GTKWave](http://gtkwave.sourceforge.net/)**, **[riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test)**, and **[GitHub Actions](https://github.com/features/actions)** for Continuous Integration (CI).
 
 ### Prerequisites
 
@@ -72,6 +92,12 @@ sudo dnf install -y ghdl gtkwave make python3 gcc-riscv64-linux-gnu
 ```bash
 sudo apt-get update
 sudo apt-get install -y ghdl gtkwave make python3 gcc-riscv64-linux-gnu
+```
+
+#### Lean 4 Toolchain (for Formal Verification):
+Install [elan](https://github.com/leanprover/elan); the pinned version in `formal/lean-toolchain` will be selected automatically:
+```bash
+curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh
 ```
 
 ### Initializing Submodules
@@ -110,6 +136,7 @@ make test-rv32i            # Test Standalone RISC-V 32-bit CPU Core
 Requires [Lean 4 (`elan`)](https://lean-lang.org/) matching `formal/lean-toolchain` and `ghdl`:
 
 ```bash
+make test-formal            # Build Lean 4 proofs, generate golden traces, and run all 3 core diff tests
 make formal-build           # Check all Lean 4 ISA proofs (BitVec + bv_decide) and build vector generator
 make formal-gen             # Generate golden test traces from the proven Lean 4 models
 make test-formal-hack       # Run Hack 16-bit ALU/Decode/CPU differential tests against RTL
