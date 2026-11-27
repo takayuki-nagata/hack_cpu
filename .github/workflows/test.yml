@@ -58,18 +58,5 @@ jobs:
       - name: Generate Golden Test Vectors from Proven Lean 4 Models
         run: make formal-gen
 
-      - name: Run Hack 16-bit Model-RTL Differential Tests
-        run: make test-formal-hack
-
-      - name: Run RV32I ALU & Decode Model-RTL Differential Tests
-        run: make test-formal-rv32i-unit
-
-      # Note: Existing RTL mismatches in rv32i_cpu.vhd and unified_cpu.vhd are tracked separately;
-      # remove continue-on-error once those RTL issues are resolved.
-      - name: Run RV32I CPU Differential Test (Diagnostic)
-        continue-on-error: true
-        run: make test-formal-rv32i
-
-      - name: Run Unified CPU Differential Test (Diagnostic)
-        continue-on-error: true
-        run: make test-formal-unified
+      - name: Run All Model-RTL Differential Tests (Hack, RV32I, Unified)
+        run: make test-formal
