@@ -26,6 +26,7 @@ architecture behavior of tb_hex_runner is
             data_addr      : out std_logic_vector(31 downto 0);
             data_out       : out std_logic_vector(31 downto 0);
             mem_write      : out std_logic;
+            mem_wstrb      : out std_logic_vector(3 downto 0);
             active_mode    : out std_logic;
             timer_irq_in   : in  std_logic := '0';
             ext_irq_in     : in  std_logic := '0';
@@ -41,6 +42,7 @@ architecture behavior of tb_hex_runner is
     signal data_addr   : std_logic_vector(31 downto 0);
     signal data_out    : std_logic_vector(31 downto 0);
     signal mem_write   : std_logic;
+    signal mem_wstrb   : std_logic_vector(3 downto 0);
     signal active_mode : std_logic;
 
     constant clk_period : time := 10 ns;
@@ -66,6 +68,7 @@ begin
             data_addr   => data_addr,
             data_out    => data_out,
             mem_write   => mem_write,
+            mem_wstrb   => mem_wstrb,
             active_mode => active_mode
         );
 
@@ -122,7 +125,10 @@ begin
             if data_idx >= 0 and data_idx < 16384 then
                 data_in <= ram(data_idx);
                 if mem_write = '1' then
-                    ram(data_idx) <= data_out;
+                    if mem_wstrb(0) = '1' then ram(data_idx)(7 downto 0)   <= data_out(7 downto 0);   end if;
+                    if mem_wstrb(1) = '1' then ram(data_idx)(15 downto 8)  <= data_out(15 downto 8);  end if;
+                    if mem_wstrb(2) = '1' then ram(data_idx)(23 downto 16) <= data_out(23 downto 16); end if;
+                    if mem_wstrb(3) = '1' then ram(data_idx)(31 downto 24) <= data_out(31 downto 24); end if;
                 end if;
             end if;
         end if;

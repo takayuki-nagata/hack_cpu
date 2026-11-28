@@ -16,6 +16,7 @@ entity unified_cpu is
         data_addr      : out std_logic_vector(31 downto 0);
         data_out       : out std_logic_vector(31 downto 0);
         mem_write      : out std_logic;
+        mem_wstrb      : out std_logic_vector(3 downto 0);
         active_mode    : out std_logic; -- 0: Hack 16-bit, 1: RISC-V 32-bit
         timer_irq_in   : in  std_logic := '0';
         ext_irq_in     : in  std_logic := '0';
@@ -86,6 +87,7 @@ architecture Behavioral of unified_cpu is
             ext_irq_in     : in  std_logic;
             sw_irq_in      : in  std_logic;
             irq_pending    : out std_logic;
+            irq_cause      : out std_logic_vector(31 downto 0);
             mtvec_out      : out std_logic_vector(31 downto 0);
             mepc_out       : out std_logic_vector(31 downto 0)
         );
@@ -180,8 +182,10 @@ architecture Behavioral of unified_cpu is
     signal trap_val     : std_logic_vector(31 downto 0);
     signal trap_return  : std_logic;
     signal irq_pending  : std_logic;
+    signal irq_cause    : std_logic_vector(31 downto 0);
     signal mtvec_out    : std_logic_vector(31 downto 0);
     signal mepc_out     : std_logic_vector(31 downto 0);
+    signal mem_wstrb_int: std_logic_vector(3 downto 0);
     signal is_ecall     : std_logic;
     signal is_ebreak    : std_logic;
     signal is_mret      : std_logic;
@@ -199,7 +203,28 @@ begin
     active_mode <= is_riscv_mode;
     pc_out      <= pc_reg;
     data_addr   <= alu_result when is_riscv_mode = '1' else rf_rs2_data;
-    data_out    <= rf_rs2_data when is_riscv_mode = '1' else hack_res_32;
+
+    -- Sub-word Store Lane Replication (RV32I mode) / 16-bit sign-extended ALU output (Hack mode)
+    process(is_riscv_mode, rv_opcode, rv_funct3, rf_rs2_data, hack_res_32)
+    begin
+        if is_riscv_mode = '1' then
+            if rv_opcode = OPCODE_STORE then
+                case rv_funct3 is
+                    when FUNCT3_SB =>
+                        data_out <= rf_rs2_data(7 downto 0) & rf_rs2_data(7 downto 0) &
+                                    rf_rs2_data(7 downto 0) & rf_rs2_data(7 downto 0);
+                    when FUNCT3_SH =>
+                        data_out <= rf_rs2_data(15 downto 0) & rf_rs2_data(15 downto 0);
+                    when others =>
+                        data_out <= rf_rs2_data;
+                end case;
+            else
+                data_out <= rf_rs2_data;
+            end if;
+        else
+            data_out <= hack_res_32;
+        end if;
+    end process;
 
     -- Auto Mode Detector
     mode_det : auto_mode_detector
@@ -263,6 +288,7 @@ begin
             ext_irq_in   => ext_irq_in,
             sw_irq_in    => sw_irq_in,
             irq_pending  => irq_pending,
+            irq_cause    => irq_cause,
             mtvec_out    => mtvec_out,
             mepc_out     => mepc_out
         );
@@ -280,18 +306,10 @@ begin
     trap_val   <= (others => '0');
     trap_return<= is_mret when is_riscv_mode = '1' else '0';
 
-    process(irq_pending, timer_irq_in, ext_irq_in, sw_irq_in, is_ecall, is_ebreak)
+    process(irq_pending, irq_cause, is_ecall, is_ebreak)
     begin
         if irq_pending = '1' then
-            if timer_irq_in = '1' then
-                trap_cause <= x"80000007";
-            elsif ext_irq_in = '1' then
-                trap_cause <= x"8000000B";
-            elsif sw_irq_in = '1' then
-                trap_cause <= x"80000003";
-            else
-                trap_cause <= x"80000007";
-            end if;
+            trap_cause <= irq_cause;
         elsif is_ecall = '1' then
             trap_cause <= x"0000000B";
         elsif is_ebreak = '1' then
@@ -345,7 +363,7 @@ begin
         end if;
     end process;
 
-    -- Hack Jump Evaluation (evaluated on 16-bit Hack ALU result)
+    -- Hack Jump Evaluation (evaluated on 16-bit Hack ALU result: j1=bit2=<0, j2=bit1==0, j3=bit0=>0)
     process(h_jump_cond, hack_res_32)
         variable is_neg  : boolean;
         variable is_zero : boolean;
@@ -354,17 +372,17 @@ begin
         is_zero := (hack_res_32(15 downto 0) = x"0000");
         hack_jump_take <= '0';
 
-        if h_jump_cond(0) = '1' and is_neg then
+        if h_jump_cond(2) = '1' and is_neg then
             hack_jump_take <= '1';
         elsif h_jump_cond(1) = '1' and is_zero then
             hack_jump_take <= '1';
-        elsif h_jump_cond(2) = '1' and (not is_neg) and (not is_zero) then
+        elsif h_jump_cond(0) = '1' and (not is_neg) and (not is_zero) then
             hack_jump_take <= '1';
         end if;
     end process;
 
     -- Register Address & Operand Muxing based on Execution Mode
-    process(is_riscv_mode, rv_rs1, rv_rs2, rv_rd, h_rs1, h_rs2, h_rd, h_we_reg_a, h_we_reg_d, h_we_mem, h_alu_op, h_op_a_sel, h_op_b_sel, alu_result, hack_res_32, data_in, rv_opcode, rv_imm, h_use_imm, h_imm, h_use_mem, rf_rs1_data, rf_rs2_data, rv_funct3, rv_funct7, pc_reg, csr_rdata)
+    process(is_riscv_mode, reset, irq_pending, trap_entry, rv_rs1, rv_rs2, rv_rd, h_rs1, h_rs2, h_rd, h_we_reg_a, h_we_reg_d, h_we_mem, h_alu_op, h_op_a_sel, h_op_b_sel, alu_result, hack_res_32, data_in, rv_opcode, rv_imm, h_use_imm, h_imm, h_use_mem, rf_rs1_data, rf_rs2_data, rv_funct3, rv_funct7, pc_reg, csr_rdata)
         variable byte_sel : integer range 0 to 3;
         variable load_val : std_logic_vector(31 downto 0);
         variable hack_y   : std_logic_vector(31 downto 0);
@@ -467,31 +485,58 @@ begin
                     load_val := data_in;
             end case;
 
-            -- Writeback & Memory Write
-            case rv_opcode is
-                when OPCODE_R_TYPE | OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
-                    rf_we       <= '1';
-                    rf_wr_data  <= alu_result;
-                when OPCODE_LOAD =>
-                    rf_we       <= '1';
-                    rf_wr_data  <= load_val;
-                when OPCODE_JAL | OPCODE_JALR =>
-                    rf_we       <= '1';
-                    rf_wr_data  <= std_logic_vector(unsigned(pc_reg) + 4);
-                when OPCODE_SYSTEM =>
-                    if rv_funct3 /= FUNCT3_PRIV then
+            -- Writeback & Memory Write (suppressed on trap_entry / reset / irq_pending)
+            if trap_entry = '1' then
+                rf_we       <= '0';
+                rf_wr_data  <= (others => '0');
+            else
+                case rv_opcode is
+                    when OPCODE_R_TYPE | OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
                         rf_we       <= '1';
-                        rf_wr_data  <= csr_rdata;
-                    else
+                        rf_wr_data  <= alu_result;
+                    when OPCODE_LOAD =>
+                        rf_we       <= '1';
+                        rf_wr_data  <= load_val;
+                    when OPCODE_JAL | OPCODE_JALR =>
+                        rf_we       <= '1';
+                        rf_wr_data  <= std_logic_vector(unsigned(pc_reg) + 4);
+                    when OPCODE_SYSTEM =>
+                        if rv_funct3 /= FUNCT3_PRIV then
+                            rf_we       <= '1';
+                            rf_wr_data  <= csr_rdata;
+                        else
+                            rf_we       <= '0';
+                            rf_wr_data  <= (others => '0');
+                        end if;
+                    when others =>
                         rf_we       <= '0';
                         rf_wr_data  <= (others => '0');
-                    end if;
-                when others =>
-                    rf_we       <= '0';
-                    rf_wr_data  <= (others => '0');
-            end case;
+                end case;
+            end if;
 
-            mem_write <= '1' when rv_opcode = OPCODE_STORE else '0';
+            if reset = '0' and irq_pending = '0' and rv_opcode = OPCODE_STORE then
+                case rv_funct3 is
+                    when FUNCT3_SB =>
+                        case alu_result(1 downto 0) is
+                            when "00"   => mem_wstrb_int <= "0001";
+                            when "01"   => mem_wstrb_int <= "0010";
+                            when "10"   => mem_wstrb_int <= "0100";
+                            when others => mem_wstrb_int <= "1000";
+                        end case;
+                    when FUNCT3_SH =>
+                        if alu_result(1) = '0' then
+                            mem_wstrb_int <= "0011";
+                        else
+                            mem_wstrb_int <= "1100";
+                        end if;
+                    when FUNCT3_SW =>
+                        mem_wstrb_int <= "1111";
+                    when others =>
+                        mem_wstrb_int <= "0000";
+                end case;
+            else
+                mem_wstrb_int <= "0000";
+            end if;
 
         else
             -- Hack Mode (16-bit Translation Mode)
@@ -525,10 +570,17 @@ begin
                 when others => alu_operand_b <= hack_y;
             end case;
 
-            alu_ctrl  <= h_alu_op;
-            mem_write <= h_we_mem;
+            alu_ctrl <= h_alu_op;
+            if reset = '0' and h_we_mem = '1' then
+                mem_wstrb_int <= "0011";
+            else
+                mem_wstrb_int <= "0000";
+            end if;
         end if;
     end process;
+
+    mem_wstrb <= mem_wstrb_int;
+    mem_write <= '1' when mem_wstrb_int /= "0000" else '0';
 
     -- Next PC Logic
     process(pc_reg, is_riscv_mode, rv_opcode, rv_branch_take, rv_imm, rf_rs1_data, hack_jump_take, rf_rs2_data, trap_entry, mtvec_out, is_mret, mepc_out)
@@ -549,7 +601,7 @@ begin
             end if;
         else
             if hack_jump_take = '1' then
-                next_pc <= rf_rs2_data; -- Jump to A (x1)
+                next_pc <= "000000000000000" & rf_rs2_data(15 downto 0) & '0'; -- Byte-addressed Hack jump target: (A[15:0]) << 1
             else
                 next_pc <= std_logic_vector(unsigned(pc_reg) + 2);
             end if;

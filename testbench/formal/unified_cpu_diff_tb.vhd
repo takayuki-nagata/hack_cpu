@@ -17,6 +17,7 @@ architecture behavior of unified_cpu_diff_tb is
             data_addr    : out std_logic_vector(31 downto 0);
             data_out     : out std_logic_vector(31 downto 0);
             mem_write    : out std_logic;
+            mem_wstrb    : out std_logic_vector(3 downto 0);
             active_mode  : out std_logic;
             timer_irq_in : in  std_logic := '0';
             ext_irq_in   : in  std_logic := '0';
@@ -29,12 +30,13 @@ architecture behavior of unified_cpu_diff_tb is
     signal instr_in, data_in : std_logic_vector(31 downto 0) := (others => '0');
     signal pc_out, data_addr, data_out : std_logic_vector(31 downto 0);
     signal mem_write, active_mode : std_logic;
+    signal mem_wstrb : std_logic_vector(3 downto 0);
 begin
     uut : unified_cpu
         port map (
             clk => clk, reset => reset, instr_in => instr_in, data_in => data_in,
             pc_out => pc_out, data_addr => data_addr, data_out => data_out,
-            mem_write => mem_write, active_mode => active_mode,
+            mem_write => mem_write, mem_wstrb => mem_wstrb, active_mode => active_mode,
             timer_irq_in => timer_irq, ext_irq_in => ext_irq, sw_irq_in => sw_irq
         );
 
@@ -53,7 +55,6 @@ begin
         variable exp_dout  : std_logic_vector(31 downto 0);
         variable exp_mw    : std_logic;
         variable exp_wstrb : std_logic_vector(3 downto 0);
-        variable rtl_wstrb : std_logic_vector(3 downto 0);
         variable cycle     : integer := 0;
         variable failures  : integer := 0;
     begin
@@ -85,12 +86,10 @@ begin
 
                 wait for 4 ns;
                 cycle := cycle + 1;
-                -- TODO: Bind directly to uut mem_wstrb output port once added in the RTL fix plan.
-                rtl_wstrb := (others => mem_write);
 
                 if active_mode /= exp_mode or pc_out /= exp_pc or
                    data_addr /= exp_addr or data_out /= exp_dout or
-                   mem_write /= exp_mw or rtl_wstrb /= exp_wstrb then
+                   mem_write /= exp_mw or mem_wstrb /= exp_wstrb then
                     if failures < 25 then
                         report "MISMATCH at cycle " & integer'image(cycle) &
                                " rst=" & std_logic'image(v_rst) &
@@ -102,7 +101,7 @@ begin
                                " | got mode=" & std_logic'image(active_mode) &
                                " pc=" & to_hstring(pc_out) & " addr=" & to_hstring(data_addr) &
                                " dout=" & to_hstring(data_out) & " mw=" & std_logic'image(mem_write) &
-                               " wstrb=" & to_string(rtl_wstrb)
+                               " wstrb=" & to_string(mem_wstrb)
                             severity error;
                     end if;
                     failures := failures + 1;
