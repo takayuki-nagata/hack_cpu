@@ -1,7 +1,6 @@
 import HackCpuFormal.Hack.Alu
 import HackCpuFormal.Hack.Decode
 import HackCpuFormal.Hack.Cpu
-import HackCpuFormal.Rv32i.Types
 import HackCpuFormal.Rv32i.Cpu
 import HackCpuFormal.Unified.ModeDetector
 
@@ -13,7 +12,7 @@ open HackCpuFormal.Hack
 structure UnifiedState where
   modeDet : ModeDetState := {}
   rv      : Rv32iState   := {}
-  deriving Repr, BEq
+  deriving Repr, BEq, DecidableEq
 
 structure UnifiedInput where
   instr    : BitVec 32
@@ -33,7 +32,7 @@ structure UnifiedOutput where
   deriving Repr, BEq, DecidableEq
 
 /-- Helper: execute Hack 16-bit combinational semantics using x1=A, x2=D. -/
-def evalHackMode (regs : Array (BitVec 32)) (pc : BitVec 32)
+def evalHackMode (regs : RegFile) (pc : BitVec 32)
     (instr16 : BitVec 16) (dataIn : BitVec 32) :
     BitVec 32 × BitVec 32 × Bool × BitVec 32 × BitVec 32 × BitVec 32 :=
   let dec := Hack.decode instr16

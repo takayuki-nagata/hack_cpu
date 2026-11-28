@@ -1,5 +1,4 @@
 import HackCpuFormal.Common.Prng
-import HackCpuFormal.Rv32i.Types
 import HackCpuFormal.Rv32i.Alu
 import HackCpuFormal.Rv32i.Decode
 import HackCpuFormal.Rv32i.Csrs
@@ -8,30 +7,6 @@ import HackCpuFormal.Rv32i.Cpu
 namespace HackCpuFormal.Rv32i
 
 open HackCpuFormal.Common
-
--- Instruction encoders for structured test generation
-def encR (funct7 : BitVec 7) (rs2 rs1 : BitVec 5) (funct3 : BitVec 3) (rd : BitVec 5) : BitVec 32 :=
-  funct7 ++ rs2 ++ rs1 ++ funct3 ++ rd ++ OPCODE_R_TYPE
-
-def encI (imm12 : BitVec 12) (rs1 : BitVec 5) (funct3 : BitVec 3) (rd : BitVec 5) (op : BitVec 7) : BitVec 32 :=
-  imm12 ++ rs1 ++ funct3 ++ rd ++ op
-
-def encS (imm12 : BitVec 12) (rs2 rs1 : BitVec 5) (funct3 : BitVec 3) : BitVec 32 :=
-  (imm12.extractLsb' 5 7) ++ rs2 ++ rs1 ++ funct3 ++ (imm12.extractLsb' 0 5) ++ OPCODE_STORE
-
-def encB (imm13 : BitVec 13) (rs2 rs1 : BitVec 5) (funct3 : BitVec 3) : BitVec 32 :=
-  (imm13.extractLsb' 12 1) ++ (imm13.extractLsb' 5 6) ++ rs2 ++ rs1 ++ funct3 ++
-  (imm13.extractLsb' 1 4) ++ (imm13.extractLsb' 11 1) ++ OPCODE_BRANCH
-
-def encU (imm20 : BitVec 20) (rd : BitVec 5) (op : BitVec 7) : BitVec 32 :=
-  imm20 ++ rd ++ op
-
-def encJ (imm21 : BitVec 21) (rd : BitVec 5) : BitVec 32 :=
-  (imm21.extractLsb' 20 1) ++ (imm21.extractLsb' 1 10) ++ (imm21.extractLsb' 11 1) ++
-  (imm21.extractLsb' 12 8) ++ rd ++ OPCODE_JAL
-
-def encCsr (csr : BitVec 12) (rs1OrUimm : BitVec 5) (funct3 : BitVec 3) (rd : BitVec 5) : BitVec 32 :=
-  csr ++ rs1OrUimm ++ funct3 ++ rd ++ OPCODE_SYSTEM
 
 /-- Generate golden vectors for `rtl/rv32i/rv32i_alu.vhd`.
     Format: `<a_hex8> <b_hex8> <op_hex1> <expRes_hex8> <expZero>` -/

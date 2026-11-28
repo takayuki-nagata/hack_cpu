@@ -1,5 +1,5 @@
 import Std.Tactic.BVDecide
-import HackCpuFormal.Rv32i.Types
+import HackCpuFormal.Rv32i.Decode
 
 namespace HackCpuFormal.Unified
 
