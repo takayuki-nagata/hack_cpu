@@ -24,6 +24,7 @@ architecture behavior of rv32i_csrs_diff_tb is
             ext_irq_in   : in  std_logic;
             sw_irq_in    : in  std_logic;
             irq_pending  : out std_logic;
+            irq_cause    : out std_logic_vector(31 downto 0);
             mtvec_out    : out std_logic_vector(31 downto 0);
             mepc_out     : out std_logic_vector(31 downto 0)
         );
@@ -46,7 +47,7 @@ begin
             trap_entry => trap_entry, trap_cause => trap_cause,
             trap_pc => trap_pc, trap_val => trap_val, trap_return => trap_return,
             timer_irq_in => timer_irq, ext_irq_in => ext_irq, sw_irq_in => sw_irq,
-            irq_pending => irq_pending, mtvec_out => mtvec_out, mepc_out => mepc_out
+            irq_pending => irq_pending, irq_cause => open, mtvec_out => mtvec_out, mepc_out => mepc_out
         );
 
     stim_proc : process

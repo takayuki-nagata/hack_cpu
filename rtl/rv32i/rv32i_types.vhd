@@ -56,6 +56,17 @@ package rv32i_types is
     constant FUNCT3_BLTU    : std_logic_vector(2 downto 0) := "110";
     constant FUNCT3_BGEU    : std_logic_vector(2 downto 0) := "111";
 
+    -- funct3 for Load & Store
+    constant FUNCT3_LB      : std_logic_vector(2 downto 0) := "000";
+    constant FUNCT3_LH      : std_logic_vector(2 downto 0) := "001";
+    constant FUNCT3_LW      : std_logic_vector(2 downto 0) := "010";
+    constant FUNCT3_LBU     : std_logic_vector(2 downto 0) := "100";
+    constant FUNCT3_LHU     : std_logic_vector(2 downto 0) := "101";
+
+    constant FUNCT3_SB      : std_logic_vector(2 downto 0) := "000";
+    constant FUNCT3_SH      : std_logic_vector(2 downto 0) := "001";
+    constant FUNCT3_SW      : std_logic_vector(2 downto 0) := "010";
+
     -- 4-bit ALU Control Signals
     constant ALU_ADD  : std_logic_vector(3 downto 0) := "0000";
     constant ALU_SUB  : std_logic_vector(3 downto 0) := "0001";

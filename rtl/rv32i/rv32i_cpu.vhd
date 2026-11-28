@@ -16,6 +16,7 @@ entity rv32i_cpu is
         data_addr   : out std_logic_vector(31 downto 0);
         data_out    : out std_logic_vector(31 downto 0);
         mem_write   : out std_logic;
+        mem_wstrb   : out std_logic_vector(3 downto 0);
         timer_irq_in: in  std_logic := '0';
         ext_irq_in  : in  std_logic := '0';
         sw_irq_in   : in  std_logic := '0'
@@ -56,6 +57,7 @@ architecture Behavioral of rv32i_cpu is
             ext_irq_in     : in  std_logic;
             sw_irq_in      : in  std_logic;
             irq_pending    : out std_logic;
+            irq_cause      : out std_logic_vector(31 downto 0);
             mtvec_out      : out std_logic_vector(31 downto 0);
             mepc_out       : out std_logic_vector(31 downto 0)
         );
@@ -125,8 +127,10 @@ architecture Behavioral of rv32i_cpu is
     signal trap_val     : std_logic_vector(31 downto 0);
     signal trap_return  : std_logic;
     signal irq_pending  : std_logic;
+    signal irq_cause    : std_logic_vector(31 downto 0);
     signal mtvec_out    : std_logic_vector(31 downto 0);
     signal mepc_out     : std_logic_vector(31 downto 0);
+    signal mem_wstrb_int: std_logic_vector(3 downto 0);
 
     signal is_ecall     : std_logic;
     signal is_ebreak    : std_logic;
@@ -135,7 +139,24 @@ architecture Behavioral of rv32i_cpu is
 begin
     pc_out    <= pc_reg;
     data_addr <= alu_result;
-    data_out  <= rs2_data;
+
+    -- Sub-word Store Lane Replication (SB replicates byte 4x, SH replicates halfword 2x, SW passes word)
+    process(opcode, funct3, rs2_data)
+    begin
+        if opcode = OPCODE_STORE then
+            case funct3 is
+                when FUNCT3_SB =>
+                    data_out <= rs2_data(7 downto 0) & rs2_data(7 downto 0) &
+                                rs2_data(7 downto 0) & rs2_data(7 downto 0);
+                when FUNCT3_SH =>
+                    data_out <= rs2_data(15 downto 0) & rs2_data(15 downto 0);
+                when others =>
+                    data_out <= rs2_data;
+            end case;
+        else
+            data_out <= rs2_data;
+        end if;
+    end process;
 
     -- System instruction decoding (bits [31:20] = csr_addr)
     is_ecall  <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"000") else '0';
@@ -150,18 +171,10 @@ begin
     trap_val   <= x"00000000";
     trap_return<= is_mret;
 
-    process(irq_pending, timer_irq_in, ext_irq_in, sw_irq_in, is_ecall, is_ebreak)
+    process(irq_pending, irq_cause, is_ecall, is_ebreak)
     begin
         if irq_pending = '1' then
-            if timer_irq_in = '1' then
-                trap_cause <= x"80000007"; -- Machine Timer Interrupt
-            elsif ext_irq_in = '1' then
-                trap_cause <= x"8000000B"; -- Machine External Interrupt
-            elsif sw_irq_in = '1' then
-                trap_cause <= x"80000003"; -- Machine Software Interrupt
-            else
-                trap_cause <= x"80000007";
-            end if;
+            trap_cause <= irq_cause;
         elsif is_ecall = '1' then
             trap_cause <= x"0000000B"; -- Environment call from M-mode
         elsif is_ebreak = '1' then
@@ -204,6 +217,7 @@ begin
             ext_irq_in   => ext_irq_in,
             sw_irq_in    => sw_irq_in,
             irq_pending  => irq_pending,
+            irq_cause    => irq_cause,
             mtvec_out    => mtvec_out,
             mepc_out     => mepc_out
         );
@@ -285,7 +299,7 @@ begin
                     when others     => alu_ctrl <= ALU_ADD;
                 end case;
 
-            when OPCODE_LOAD | OPCODE_STORE =>
+            when OPCODE_LOAD | OPCODE_STORE | OPCODE_JALR =>
                 alu_operand_a <= rs1_data;
                 alu_operand_b <= imm;
                 alu_ctrl      <= ALU_ADD;
@@ -344,8 +358,8 @@ begin
         end if;
     end process;
 
-    -- Register Write Enable & Data Selection (including sub-word loads)
-    process(opcode, funct3, alu_result, data_in, pc_reg, csr_rdata)
+    -- Register Write Enable & Data Selection (including sub-word loads; suppressed on trap_entry)
+    process(opcode, funct3, alu_result, data_in, pc_reg, csr_rdata, trap_entry)
         variable byte_sel : integer range 0 to 3;
         variable load_val : std_logic_vector(31 downto 0);
     begin
@@ -381,32 +395,65 @@ begin
                 load_val := data_in;
         end case;
 
-        case opcode is
-            when OPCODE_R_TYPE | OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
-                reg_we      <= '1';
-                reg_wr_data <= alu_result;
-            when OPCODE_LOAD =>
-                reg_we      <= '1';
-                reg_wr_data <= load_val;
-            when OPCODE_JAL | OPCODE_JALR =>
-                reg_we      <= '1';
-                reg_wr_data <= std_logic_vector(unsigned(pc_reg) + 4);
-            when OPCODE_SYSTEM =>
-                if funct3 /= "000" then
+        if trap_entry = '1' then
+            reg_we      <= '0';
+            reg_wr_data <= (others => '0');
+        else
+            case opcode is
+                when OPCODE_R_TYPE | OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
                     reg_we      <= '1';
-                    reg_wr_data <= csr_rdata;
-                else
+                    reg_wr_data <= alu_result;
+                when OPCODE_LOAD =>
+                    reg_we      <= '1';
+                    reg_wr_data <= load_val;
+                when OPCODE_JAL | OPCODE_JALR =>
+                    reg_we      <= '1';
+                    reg_wr_data <= std_logic_vector(unsigned(pc_reg) + 4);
+                when OPCODE_SYSTEM =>
+                    if funct3 /= "000" then
+                        reg_we      <= '1';
+                        reg_wr_data <= csr_rdata;
+                    else
+                        reg_we      <= '0';
+                        reg_wr_data <= (others => '0');
+                    end if;
+                when others =>
                     reg_we      <= '0';
                     reg_wr_data <= (others => '0');
-                end if;
-            when others =>
-                reg_we      <= '0';
-                reg_wr_data <= (others => '0');
-        end case;
+            end case;
+        end if;
     end process;
 
-    -- Memory Write Control
-    mem_write <= '1' when opcode = OPCODE_STORE else '0';
+    -- Memory Write & 4-bit Byte-Strobe Control (suppressed during reset or pending IRQ)
+    process(reset, irq_pending, opcode, funct3, alu_result)
+    begin
+        if reset = '0' and irq_pending = '0' and opcode = OPCODE_STORE then
+            case funct3 is
+                when FUNCT3_SB =>
+                    case alu_result(1 downto 0) is
+                        when "00"   => mem_wstrb_int <= "0001";
+                        when "01"   => mem_wstrb_int <= "0010";
+                        when "10"   => mem_wstrb_int <= "0100";
+                        when others => mem_wstrb_int <= "1000";
+                    end case;
+                when FUNCT3_SH =>
+                    if alu_result(1) = '0' then
+                        mem_wstrb_int <= "0011";
+                    else
+                        mem_wstrb_int <= "1100";
+                    end if;
+                when FUNCT3_SW =>
+                    mem_wstrb_int <= "1111";
+                when others =>
+                    mem_wstrb_int <= "0000";
+            end case;
+        else
+            mem_wstrb_int <= "0000";
+        end if;
+    end process;
+
+    mem_wstrb <= mem_wstrb_int;
+    mem_write <= '1' when mem_wstrb_int /= "0000" else '0';
 
     -- Next PC logic (with interrupts, traps, MRET, JAL, JALR, Branch)
     process(pc_reg, opcode, branch_take, imm, rs1_data, alu_result, trap_entry, mtvec_out, is_mret, mepc_out)

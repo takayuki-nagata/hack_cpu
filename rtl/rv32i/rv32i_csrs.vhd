@@ -31,6 +31,7 @@ entity rv32i_csrs is
         
         -- System Outputs
         irq_pending    : out std_logic;
+        irq_cause      : out std_logic_vector(31 downto 0);
         mtvec_out      : out std_logic_vector(31 downto 0);
         mepc_out       : out std_logic_vector(31 downto 0)
     );
@@ -61,17 +62,30 @@ begin
     mip(11) <= ext_irq_in;
     mip(3)  <= sw_irq_in;
 
-    -- Interrupt pending check: Global MIE='1' and at least one enabled IRQ pending
+    -- Interrupt pending & priority check (RISC-V Privileged Spec 3.1.9: MEI > MSI > MTI over mie & mip)
     process(mstatus, mie, mip)
         variable global_mie : std_logic;
         variable pending    : std_logic_vector(31 downto 0);
     begin
         global_mie := mstatus(3); -- MIE bit
         pending := mie and mip;
-        if global_mie = '1' and (pending(7) = '1' or pending(11) = '1' or pending(3) = '1') then
-            irq_pending <= '1';
+        if global_mie = '1' then
+            if pending(11) = '1' then
+                irq_pending <= '1';
+                irq_cause   <= x"8000000B"; -- Machine External Interrupt (MEI)
+            elsif pending(3) = '1' then
+                irq_pending <= '1';
+                irq_cause   <= x"80000003"; -- Machine Software Interrupt (MSI)
+            elsif pending(7) = '1' then
+                irq_pending <= '1';
+                irq_cause   <= x"80000007"; -- Machine Timer Interrupt (MTI)
+            else
+                irq_pending <= '0';
+                irq_cause   <= (others => '0');
+            end if;
         else
             irq_pending <= '0';
+            irq_cause   <= (others => '0');
         end if;
     end process;
 

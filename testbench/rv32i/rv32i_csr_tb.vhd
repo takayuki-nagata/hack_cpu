@@ -21,6 +21,7 @@ architecture Behavioral of rv32i_csr_tb is
             data_addr   : out std_logic_vector(31 downto 0);
             data_out    : out std_logic_vector(31 downto 0);
             mem_write   : out std_logic;
+            mem_wstrb   : out std_logic_vector(3 downto 0);
             timer_irq_in: in  std_logic;
             ext_irq_in  : in  std_logic;
             sw_irq_in   : in  std_logic
@@ -54,6 +55,7 @@ begin
             data_addr    => data_addr,
             data_out     => data_out,
             mem_write    => mem_write,
+            mem_wstrb    => open,
             timer_irq_in => timer_irq_in,
             ext_irq_in   => ext_irq_in,
             sw_irq_in    => sw_irq_in
