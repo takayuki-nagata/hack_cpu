@@ -1,6 +1,6 @@
 # Hack & RISC-V RV32I VHDL CPU Core Implementation
 
-A modern VHDL-2008 implementation of both the **Nand2Tetris 16-bit Hack CPU**, the **32-bit RISC-V RV32I Processor Core**, and a **Unified Auto-Detection Micro-Op Translation CPU Core** with **100% Official RISC-V Architectural Test Compliance (`riscv-arch-test`)** and **Lean 4 Formal ISA Verification & Model-RTL Differential Testing**.
+A modern VHDL-2008 implementation of the **Nand2Tetris 16-bit Hack CPU**, the **32-bit RISC-V RV32I + Zicsr Processor Core**, and a **Unified Auto-Detection Micro-Op Translation CPU Core**, anchored by **Lean 4 as the Single Source of Truth for the ISA & Dual-Mode Integration Specification** (`formal/`), **Model-RTL Differential Verification** (`testbench/formal/`), and **Official RISC-V Architectural Test Compliance (`riscv-arch-test`)**.
 
 ---
 
@@ -8,7 +8,7 @@ A modern VHDL-2008 implementation of both the **Nand2Tetris 16-bit Hack CPU**, t
 
 ```
 hack_cpu/
-├── Makefile                        # Build & Test targets
+├── Makefile                        # Build, simulation & formal verification targets
 ├── README.md                       # Project documentation
 ├── LICENSE                         # MIT License
 ├── .gitignore                      # Git ignore rules
@@ -22,23 +22,39 @@ hack_cpu/
 │   └── target_env/                 # Target headers for riscv-arch-test framework
 ├── vendor/
 │   └── riscv-arch-test             # Official RISC-V Architectural Test Suite (Git Submodule)
-├── rtl/                            # RTL Design Sources
+├── rtl/                            # RTL Design Sources (VHDL-2008)
 │   ├── hack/                       # Standalone 16-bit Hack CPU RTL (alu.vhd, decode.vhd, cpu.vhd)
 │   ├── rv32i/                      # Standalone 32-bit RISC-V RV32I CPU RTL (rv32i_types.vhd, etc.)
 │   └── unified/                    # Unified Micro-Op Translation CPU RTL (unified_cpu.vhd, etc.)
-├── formal/                         # Lean 4 Formal ISA Models, Proofs & Golden Vector Generator
+├── formal/                         # Lean 4 Canonical ISA Specification, Proofs & Golden Oracle
 │   ├── lean-toolchain              # Pinned Lean 4 toolchain version
 │   ├── lakefile.toml               # Zero-dependency Lake build configuration
+│   ├── HackCpuFormal.lean          # Root formal specification library
 │   └── HackCpuFormal/              # Executable formal specifications & bv_decide proofs
-│       ├── Common/                 # Deterministic PRNG, boundary values & hex/bin formatters
-│       ├── Hack/                   # Hack 16-bit ISA model, proofs & vector generator
-│       ├── Rv32i/                  # RV32I + Zicsr ISA model, proofs & vector generator
-│       └── Unified/                # Mode detector, Unified model & refinement theorems
+│       ├── Main.lean               # CLI entry point for golden vector generation (gen-vectors)
+│       ├── Common/
+│       │   └── Prng.lean           # Deterministic PRNG, boundary values & hex/bin formatters
+│       ├── Hack/
+│       │   ├── Alu.lean            # Algebraic 18-variant Comp ADT, AluCtrl & 16-bit ALU theorems
+│       │   ├── Decode.lean         # Algebraic Instr/DestMask/JumpCond AST & encode/decode roundtrips
+│       │   ├── Cpu.lean            # Hack CPU operational semantics & closed Hack.Machine (ROM + RAM)
+│       │   └── Vectors.lean        # Golden vector oracle for hack_alu, hack_decode & hack_cpu
+│       ├── Rv32i/
+│       │   ├── Alu.lean            # Algebraic 12-variant AluOp ADT & 32-bit ALU theorems
+│       │   ├── Decode.lean         # All 46 RV32I+Zicsr+M-Trap Instr AST & encoder/decoder roundtrips
+│       │   ├── Csrs.lean           # CsrId, TrapCause, MEI>MSI>MTI masked priority & CSR/Trap transitions
+│       │   ├── Cpu.lean            # Total RegFile (x0=0), 4-bit memWstrb, sub-word RAM & Rv32i.Machine
+│       │   └── Vectors.lean        # Golden vector oracle for rv32i_alu, rv32i_decode, rv32i_csrs & rv32i_cpu
+│       └── Unified/
+│           ├── ModeDetector.lean   # ExecMode, ModeDetState, isHackEntryWord & boot-detection contract
+│           ├── Cpu.lean            # HackMicroOp translator, 32-bit micro-op execution & Unified.Machine
+│           ├── Refinement.lean     # Micro-op soundness, mode isolation & whole-program bisimulation proofs
+│           └── Vectors.lean        # Golden vector oracle for auto_mode_detector & unified_cpu
 └── testbench/                      # Testbenches
     ├── hack/                       # Hack 16-bit Testbenches
     ├── rv32i/                      # RV32I Testbenches & Compliance Test Suite
     ├── unified/                    # Unified Dual-ISA Testbenches & Memory Loader
-    └── formal/                     # GHDL std.textio Model-RTL Differential Testbenches
+    └── formal/                     # 9 GHDL std.textio Model-RTL Differential Testbenches (*_diff_tb.vhd)
 ```
 
 ---
@@ -46,34 +62,83 @@ hack_cpu/
 ## Architecture Overview
 
 ### 1. Unified Auto-Detection Translation Processor (`rtl/unified/unified_cpu.vhd`)
-Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File, sub-word load steering) with a **First-Instruction Auto Mode Detector** and a **Hack-to-RV32I Micro-Op Translator**:
-- `auto_mode_detector.vhd`: Inspects the instruction fetched at `PC = 0x00000000` on reset to automatically detect whether the binary is 16-bit Hack or 32-bit RISC-V.
-- `hack_translator.vhd`: Translates all 18 Hack C-instruction computation variants and A-instructions into 32-bit RISC-V micro-ops (mapping Hack $A \to x1$ and $D \to x2$).
-- `unified_cpu.vhd`: Top-level CPU core executing both Hack and RISC-V machine code seamlessly.
+Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File, byte-strobed sub-word memory steering, Machine-Mode CSRs & Trap Unit) with a **First-Instruction Auto Mode Detector** and a **Hack-to-RV32I Micro-Op Translator**:
+- `auto_mode_detector.vhd`: Inspects the first instruction word fetched at `PC = 0x00000000` upon leaving reset (`isRiscvFirstInstr`) to automatically detect whether the binary is 16-bit Hack (`active_mode = '0'`) or 32-bit RISC-V (`active_mode = '1'`), latching the mode until the next reset.
+- `hack_translator.vhd`: Translates Hack A-instructions and all 18 Hack C-instruction computation variants into 32-bit RISC-V micro-ops (`HackMicroOp`), mapping Hack $A \to x1$ and $D \to x2$.
+- `unified_cpu.vhd`: Top-level dual-ISA CPU core executing both Hack and RISC-V machine code on a single unified datapath.
+
+#### Unified Hack-Mode Addressing & Boot-Entry Contract
+- **Byte-Addressed Program Counter (`rv.pc = 2 * hack_pc`)**: In `.hack` mode, the 32-bit byte-addressed `pc` maintains 2-byte alignment (`pc[0] = 0`). Sequential instructions advance `pc` by `+2`, and taken Hack jumps (`JGT`, `JEQ`, `JGE`, `JLT`, `JNE`, `JLE`, `JMP`) load `((A[15:0]).zeroExtend 32) <<< 1` (`2 * A`), so the 15-bit Hack word address is always `(pc >>> 1)[14:0]`.
+- **16-Bit Memory Write Strobe**: Hack memory writes (`writeM = true`) assert `mem_wstrb = "0011"` (lower 16-bit halfword at `addressM = A[14:0]`), while read cycles deassert `mem_wstrb = "0000"`.
+- **Boot-Entry Contract (`isHackEntryWord`)**: Any 16-bit Hack entry word at `PC = 0` whose low 7 bits do not collide with the 10 executable 32-bit RISC-V base opcodes (`isHackEntryWord w16 = true`) deterministically boots into `.hack` mode. This includes `@16384` (`0x4000`, the standard `m2h` `crt0` stack-init instruction), `@256` (`0x0100`), `@15` (`0x000F`), `@0`, and `0;JMP` (`0xEA87`).
 
 ### 2. Standalone 16-Bit Hack CPU Core (`rtl/hack/`)
-- `alu.vhd`: 16-bit ALU (numeric_std).
-- `decode.vhd`: Instruction decoder for Hack A-instructions and C-instructions.
-- `cpu.vhd`: Top-level Hack CPU core.
+- `alu.vhd`: 16-bit Nand2Tetris Hack ALU (`zx`, `nx`, `zy`, `ny`, `f`, `no`, `zr`, `ng`).
+- `decode.vhd`: Instruction decoder for 16-bit Hack A-instructions and C-instructions.
+- `cpu.vhd`: Standalone single-cycle 16-bit Hack CPU core (`A`, `D`, `PC`).
 
 ### 3. Standalone 32-Bit RISC-V RV32I CPU Core (`rtl/rv32i/`)
-- `rv32i_types.vhd`: Package definitions for RISC-V opcodes, funct3/funct7, Machine CSR addresses, and ALU constants.
+- `rv32i_types.vhd`: Package definitions for RISC-V opcodes, `funct3`/`funct7`, Machine CSR addresses, and ALU constants.
 - `rv32i_regfile.vhd`: 32 x 32-bit Register File (with $x0$ hardwired to 0).
-- `rv32i_alu.vhd`: 32-bit ALU.
-- `rv32i_decode.vhd`: 32-bit Instruction Decoder and immediate generator (with 12-bit CSR address and zero-extended immediate extraction).
-- `rv32i_csrs.vhd`: Machine-Mode Control and Status Registers (`Zicsr`: `mstatus`, `mie`, `mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mip`) and trap/interrupt unit for Zephyr RTOS readiness.
-- `rv32i_cpu.vhd`: Top-level RISC-V RV32I single-cycle processor core with sub-word memory access (`LB`, `LBU`, `LH`, `LHU`, `LW`, `SB`, `SH`, `SW`), external hardware interrupt inputs (`timer_irq_in`, `ext_irq_in`, `sw_irq_in`), Spec JALR LSB masking, and system trap vectoring (`ECALL`, `EBREAK`, `MRET`).
+- `rv32i_alu.vhd`: 32-bit ALU (`ADD`, `SUB`, `SLL`, `SLT`, `SLTU`, `XOR`, `SRL`, `SRA`, `OR`, `AND`, `COPY_A`, `COPY_B`).
+- `rv32i_decode.vhd`: 32-bit Instruction Decoder and immediate generator (`I`/`S`/`B`/`U`/`J` formats, 12-bit CSR address, 5-bit zero-extended CSR immediate).
+- `rv32i_csrs.vhd`: Machine-Mode Control and Status Registers (`Zicsr`: `mstatus`, `misa`, `mie`, `mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mip`) and trap/interrupt controller.
+- `rv32i_cpu.vhd`: Standalone single-cycle RV32I + Zicsr processor core with sub-word memory access (`LB`, `LBU`, `LH`, `LHU`, `LW`, `SB`, `SH`, `SW`), 4-bit byte write strobe (`mem_wstrb`) & store byte-lane steering (`steerStore`), hardware interrupt lines (`timer_irq_in`, `ext_irq_in`, `sw_irq_in`), `JALR` LSB clearing, and Machine-Mode trap handling (`ECALL`, `EBREAK`, `MRET`).
 
 ---
 
-## Formal Verification with Lean 4 (`formal/`)
+## Formal Specification & Verification with Lean 4 (`formal/`)
 
-To verify ISA conformance beyond handwritten testbenches, this repository includes an **Executable Formal Specification & Model-RTL Differential Testing** suite built with **Lean 4** (zero external dependencies, using standard `BitVec` and the built-in SAT bit-blaster `Std.Tactic.BVDecide` / `bv_decide`):
+In `hack_cpu`, **Lean 4 serves as the Single Source of Truth (正本) for the Processor ISA Specification and Dual-Mode Integration Design**, built with zero external dependencies using Lean 4's standard `BitVec` library and SAT bit-blasting (`Std.Tactic.BVDecide` / `bv_decide`).
 
-- **Hack 16-bit Core (`formal/HackCpuFormal/Hack/`)**: Machine-checked proofs of all 18 Nand2Tetris ALU operations over the full $2^{16} \times 2^{16}$ input space, `zr`/`ng` mutual exclusion, A-instruction invariants, all 8 jump conditions vs. signed 16-bit comparisons, and all 8 `dest` combinations (including simultaneous `AD`/`AMD` writes).
-- **RV32I + Zicsr Core (`formal/HackCpuFormal/Rv32i/`)**: Machine-checked proofs of 32-bit ALU operations and 5-bit shift masking, immediate alignment/sign-extension (I/S/B/U/J), `x0` hardwired-zero invariant, `JALR` LSB masking, sub-word load zero/sign extension, `misa` read-only invariant, and trap/`MRET` `mstatus.MIE`/`MPIE` transitions.
-- **Unified Dual-ISA Core (`formal/HackCpuFormal/Unified/`)**: Auto mode detector latch invariants and **refinement theorems** proving that the Unified core refines the standalone RV32I and Hack ISA specifications in each mode.
-- **Model-RTL Equivalence (`testbench/formal/`)**: The proven Lean 4 models compile directly to a native golden-oracle CLI (`gen-vectors`) that emits boundary-value, exhaustive-instruction, and seeded-random traces (`.vec`), which GHDL VHDL-2008 testbenches replay cycle-by-cycle against the RTL with zero-mismatch assertions.
+Furthermore, `HackCpuFormal` acts as the **foundational execution layer** of a cross-project formal verification chain shared with `hack_tools`:
+$$\text{High-Level Code (\texttt{M2h})} \longrightarrow \text{Assembly (\texttt{Has})} \longrightarrow \text{Machine Code} \longrightarrow \text{CPU Execution (\texttt{Hack.Machine} / \texttt{Unified.Machine})}$$
+closing the entire specification chain mathematically in Lean 4 while binding every implementation layer (Python / C / VHDL) to the specification via deterministic oracle differential testing.
+
+### 1. Layer Responsibilities & Structure
+- **`Hack/` (`Alu.lean`, `Decode.lean`, `Cpu.lean`)**: Algebraic specification of the 16-bit Hack ISA (`Comp`, `AluCtrl`, `DestMask`, `JumpCond`, `Instr`), wire-level `decode`/`evalComb`/`step`, and a closed whole-machine semantics `Hack.Machine` (`Rom`, `Ram`, `stepMachine`, `runMachine`).
+- **`Rv32i/` (`Alu.lean`, `Decode.lean`, `Csrs.lean`, `Cpu.lean`)**: Algebraic specification of the 32-bit RV32I + Zicsr + Machine-Trap architecture (`AluOp`, all 46 instructions in `Instr`, `CsrId`, `TrapCause`, structural $x0 = 0$ `RegFile`, 4-bit byte-strobed sub-word memory `steerStore`/`storeWstrb`/`applyByteStrobe`/`extractLoad`), and a closed whole-machine semantics `Rv32i.Machine` (`Rom`, `Mem`, `stepMachine`, `runMachine`).
+- **`Unified/` (`ModeDetector.lean`, `Cpu.lean`, `Refinement.lean`)**: Integrated dual-ISA specification (`ExecMode`, reachable-only `ModeDetState`, 32-bit `HackMicroOp` translation `translateHack` & `evalHackMicroOp`, `Unified.Machine`) and machine-checked refinement / bisimulation theorems against standalone `Hack` and `Rv32i`.
+- **`Common/Prng.lean` & `*/Vectors.lean` (`Main.lean`)**: Deterministic golden-vector oracle layer executing the proven Lean 4 specification functions to emit `.vec` traces for all 9 RTL verification targets.
+
+### 2. Mathematically Guaranteed Scope (Zero-`sorry` / Zero-`axiom` Proofs)
+- **ALU, Decode/Encode & Sub-Word Memory Soundness**:
+  - Bijection between 6-bit Hack control words and `AluCtrl`, closed-form arithmetic correctness of all 18 Hack `Comp` variants (`alu_comp_correct`), flag trichotomy (`alu_flags_trichotomy`), and equivalence of all 8 `JumpCond` variants with signed 16-bit relational comparisons.
+  - Encoder/decoder roundtrip identity and bitfield partition theorems for Hack (`Instr.decode?_encode`) and all 46 RV32I + Zicsr + M-Trap instructions (`encR..encFence`, immediate alignment & sign-extension).
+  - RV32I 32-bit ALU operations, 5-bit shift amount masking, unused opcode zero default (`rv32iAlu_unused_zero`), and all 6 branch comparisons (`evalBranch_spec`).
+  - Sub-word Store-to-Load roundtrip theorems (`store_load_roundtrip_sb_signed`, `store_load_roundtrip_sb_unsigned`, `store_load_roundtrip_sh_signed`, `store_load_roundtrip_sh_unsigned`, `store_load_roundtrip_sw`) and untouched byte-lane preservation across all byte alignments.
+- **CSR, Trap & Interrupt Priority Specification**:
+  - Structural $x0 = 0$ register file invariance (`read_zero`, `write_zero_noop`, `read_write_same`, `read_write_ne`).
+  - Read-after-write roundtrips across all writable CSRs (`writeCsr_readCsr_id`), `misa`/`mip`/unmapped read-only preservation, `CSRRS`/`CSRRC` with `wdata = 0` state preservation, trap entry / `MRET` `mstatus.MIE` $\leftrightarrow$ `MPIE` stack transitions, `MEI (11) > MSI (3) > MTI (7)` priority strictly over masked `mie &&& mip` (`masked_irq_never_selected`, `mei_highest_priority`, `msi_over_mti_priority`), and asynchronous interrupt preemption without architectural side effects (`irq_preempts_without_side_effects`).
+  - Same-register hazard theorems (`step_jalr_same_rd_rs1` for `JALR rd, rs1` with `rd = rs1`, and `step_csrrw_atomic_swap_mscratch` for `CSRRW rd, csr, rs1` with `rd = rs1`).
+- **Unified Refinement, Bisimulation & Mode Isolation**:
+  - **Micro-Op Translation Soundness (`translateHack_comp_sound`, `translateHack_standard_c_sound`)**: For every 16-bit operand pair $(D, Y)$ and every one of the 18 standard Hack `Comp` variants, executing the translated micro-op on the 32-bit `rv32iAlu` produces the exact 32-bit sign-extension of the 16-bit `Hack.alu` output and identical `zr`/`ng` flags.
+  - **Single-Step & Whole-Program Bisimulation**:
+    - `unified_rv32i_step_bisim` & `unified_runs_rv32i_rom_identically`: In `.rv32i` mode, `Unified` is step-by-step and whole-program (`ROM + RAM`) bisimilar to standalone `Rv32i`.
+    - `unified_hack_step_bisim` & `unified_runs_hack_rom_identically`: In `.hack` mode, `Unified` is step-by-step and whole-program (`ROM + RAM`) bisimilar to standalone `Hack` under `projHackState` (`A = x1[15:0]`, `D = x2[15:0]`, `PC = (pc >>> 1)[15:0]`) and 2-byte PC alignment (`HackPcAligned`).
+  - **Mode Detector Persistence, Non-Interference & Reset State Erasure**: Once latched on cycle 0 (`rv32i_instr_boots_rv32i`, `hack_crt0_16384_boots_hack`), the execution mode persists across arbitrary instruction streams (`stepModeDetN_latched_invariant`). While in `.hack` mode, `x0`, upper registers `x3..x31`, and `csrs` are never modified and external interrupt pins have zero effect (`unified_hack_mode_isolation`). Asserting `reset = true` erases the mode latch and all architectural state (`unified_reset_state_erasure`), preventing cross-mode state leakage.
+
+### 3. Boundary with VHDL Implementation (Model-RTL Differential Verification)
+The proven Lean 4 models compile to a native binary (`./formal/.lake/build/bin/gen-vectors`) that generates 9 deterministic `.vec` files combining boundary values, exhaustive instruction/control sweeps, hazard corner cases, and seeded pseudo-random execution traces. Nine GHDL VHDL-2008 differential testbenches in `testbench/formal/*_diff_tb.vhd` replay these vectors cycle-by-cycle against the RTL entities and assert exact pin-for-pin output equality:
+
+| Layer | Golden Vector File | GHDL Differential Testbench | Target RTL Entity |
+| :--- | :--- | :--- | :--- |
+| **Hack** | `build_formal/hack_alu.vec` | `testbench/formal/hack_alu_diff_tb.vhd` | `rtl/hack/alu.vhd` |
+| **Hack** | `build_formal/hack_decode.vec` | `testbench/formal/hack_decode_diff_tb.vhd` | `rtl/hack/decode.vhd` |
+| **Hack** | `build_formal/hack_cpu.vec` | `testbench/formal/hack_cpu_diff_tb.vhd` | `rtl/hack/cpu.vhd` |
+| **RV32I** | `build_formal/rv32i_alu.vec` | `testbench/formal/rv32i_alu_diff_tb.vhd` | `rtl/rv32i/rv32i_alu.vhd` |
+| **RV32I** | `build_formal/rv32i_decode.vec` | `testbench/formal/rv32i_decode_diff_tb.vhd` | `rtl/rv32i/rv32i_decode.vhd` |
+| **RV32I** | `build_formal/rv32i_csrs.vec` | `testbench/formal/rv32i_csrs_diff_tb.vhd` | `rtl/rv32i/rv32i_csrs.vhd` |
+| **RV32I** | `build_formal/rv32i_cpu.vec` | `testbench/formal/rv32i_cpu_diff_tb.vhd` | `rtl/rv32i/rv32i_cpu.vhd` |
+| **Unified** | `build_formal/auto_mode_detector.vec` | `testbench/formal/auto_mode_detector_diff_tb.vhd` | `rtl/unified/auto_mode_detector.vhd` |
+| **Unified** | `build_formal/unified_cpu.vec` | `testbench/formal/unified_cpu_diff_tb.vhd` | `rtl/unified/unified_cpu.vhd` |
+
+### 4. Explicit Non-Goals (Out of Scope for Lean 4)
+The Lean 4 formal model intentionally abstracts away physical hardware implementation aspects that belong to RTL simulation, static timing analysis (STA), and gate-level equivalence checking:
+- Physical clock tree timing, setup/hold slack, and maximum clock frequency ($f_{\max}$).
+- Sub-cycle delta-cycle glitches, combinational hazards, or multi-stage pipeline timing hazards.
+- Four-state/nine-state IEEE `std_logic` metavalue (`'U'`, `'X'`, `'Z'`, `'W'`) propagation during power-on or asynchronous reset.
+- Post-synthesis and post-place-and-route gate-level netlist equivalence.
 
 ---
 
@@ -116,7 +181,7 @@ git submodule update --init --recursive
 
 ## Running Test Suites
 
-Run all testbenches and architectural compliance tests:
+Run all handwritten testbenches and architectural compliance tests:
 ```bash
 make test
 ```
@@ -136,13 +201,13 @@ make test-rv32i            # Test Standalone RISC-V 32-bit CPU Core
 Requires [Lean 4 (`elan`)](https://lean-lang.org/) matching `formal/lean-toolchain` and `ghdl`:
 
 ```bash
-make test-formal            # Build Lean 4 proofs, generate golden traces, and run all 3 core diff tests
-make formal-build           # Check all Lean 4 ISA proofs (BitVec + bv_decide) and build vector generator
-make formal-gen             # Generate golden test traces from the proven Lean 4 models
-make test-formal-hack       # Run Hack 16-bit ALU/Decode/CPU differential tests against RTL
-make test-formal-rv32i-unit # Run RV32I ALU/Decode differential tests against RTL
-make test-formal-rv32i      # Run RV32I ALU/Decode/CPU differential tests against RTL
-make test-formal-unified    # Run Unified dual-ISA CPU differential test against RTL
+make formal-build           # Check all Lean 4 ISA & refinement proofs (zero sorry/axiom) and build gen-vectors
+make formal-gen             # Generate all 9 golden vector files in build_formal/*.vec
+make test-formal-hack       # Run Hack 16-bit ALU, Decode & CPU differential tests against RTL
+make test-formal-rv32i-unit # Run RV32I ALU, Decode & CSRs unit differential tests against RTL
+make test-formal-rv32i      # Run RV32I unit + top-level CPU differential tests against RTL
+make test-formal-unified    # Run Auto Mode Detector & Unified dual-ISA CPU differential tests against RTL
+make test-formal            # Build Lean 4 proofs, generate all 9 golden traces, and run all 9 GHDL diff testbenches
 ```
 
 ---
