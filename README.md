@@ -89,7 +89,7 @@ Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File
 
 ## Formal Specification & Verification with Lean 4 (`formal/`)
 
-In `hack_cpu`, **Lean 4 serves as the Single Source of Truth (正本) for the Processor ISA Specification and Dual-Mode Integration Design**, built with zero external dependencies using Lean 4's standard `BitVec` library and SAT bit-blasting (`Std.Tactic.BVDecide` / `bv_decide`).
+In `hack_cpu`, **Lean 4 serves as the Single Source of Truth for the Processor ISA Specification and Dual-Mode Integration Design**, built with zero external dependencies using Lean 4's standard `BitVec` library and SAT bit-blasting (`Std.Tactic.BVDecide` / `bv_decide`).
 
 Furthermore, `HackCpuFormal` acts as the **foundational execution layer** of a cross-project formal verification chain shared with `hack_tools`:
 $$\text{High-Level Code (\texttt{M2h})} \longrightarrow \text{Assembly (\texttt{Has})} \longrightarrow \text{Machine Code} \longrightarrow \text{CPU Execution (\texttt{Hack.Machine} / \texttt{Unified.Machine})}$$
