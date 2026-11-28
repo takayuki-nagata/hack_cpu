@@ -1,6 +1,5 @@
-import HackCpuFormal.Hack.Types
-import HackCpuFormal.Hack.Decode
 import HackCpuFormal.Hack.Alu
+import HackCpuFormal.Hack.Decode
 import HackCpuFormal.Hack.Cpu
 import HackCpuFormal.Rv32i.Types
 import HackCpuFormal.Rv32i.Cpu

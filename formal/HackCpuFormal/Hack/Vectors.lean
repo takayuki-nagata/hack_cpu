@@ -1,25 +1,11 @@
 import HackCpuFormal.Common.Prng
-import HackCpuFormal.Hack.Types
-import HackCpuFormal.Hack.Decode
 import HackCpuFormal.Hack.Alu
+import HackCpuFormal.Hack.Decode
 import HackCpuFormal.Hack.Cpu
 
 namespace HackCpuFormal.Hack
 
 open HackCpuFormal.Common
-
-/-- Standard 18 Nand2Tetris Hack `comp` codes (6 bits). -/
-def standardComps : List (BitVec 6) :=
-  [ 0b101010#6, 0b111111#6, 0b111010#6, 0b001100#6, 0b110000#6,
-    0b001101#6, 0b110001#6, 0b001111#6, 0b110011#6, 0b011111#6,
-    0b110111#6, 0b001110#6, 0b110010#6, 0b000010#6, 0b010011#6,
-    0b000111#6, 0b000000#6, 0b010101#6 ]
-
-def mkAInstr (v : BitVec 15) : BitVec 16 := 0#1 ++ v
-
-def mkCInstr (a : Bool) (c : BitVec 6) (d : BitVec 3) (j : BitVec 3) : BitVec 16 :=
-  let aBv : BitVec 1 := if a then 1#1 else 0#1
-  0b111#3 ++ aBv ++ c ++ d ++ j
 
 /-- Generate golden vectors for `rtl/hack/alu.vhd`.
     Format: `<X_hex4> <Y_hex4> <c_bin6> <expO_hex4> <expZr> <expNg>` -/
