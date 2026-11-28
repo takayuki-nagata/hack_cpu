@@ -80,7 +80,7 @@ def genCpuTrace : List String := Id.run do
   let seedVals : List (BitVec 15) := [0x0000#15, 0x0001#15, 0x7FFF#15, 0x4000#15]
   let memVals  : List (BitVec 16) := [0x0000#16, 0x0001#16, 0x7FFF#16, 0x8000#16, 0xFFFF#16]
   for aVal in seedVals do
-    -- Load A = aVal, D = A (or -A on alternating iterations)
+    -- Load A = aVal, D = A
     inputs := pushInp false (mkAInstr aVal) 0x0000#16 inputs
     inputs := pushInp false (mkCInstr false 0b110000#6 0b010#3 0b000#3) 0x0000#16 inputs -- D=A
     for c in standardComps do
@@ -89,21 +89,22 @@ def genCpuTrace : List String := Id.run do
           -- Write to M only (keep A, D stable during sweep)
           inputs := pushInp false (mkCInstr aBit c 0b001#3 0b000#3) mVal inputs
 
-  -- 4. All 8 dest combinations (including AD, AM, MD, AMD)
-  inputs := pushInp false (mkAInstr 0x1234#15) 0x8000#16 inputs
-  inputs := pushInp false (mkCInstr true 0b110000#6 0b010#3 0b000#3) 0x8000#16 inputs -- D=M (0x8000)
+  -- 4. All 8 dest combinations (including AD, AM, MD, AMD) x all 8 jump conditions x {neg, zero, pos}
+  let signComps : List (BitVec 6) := [0b111010#6, 0b101010#6, 0b111111#6] -- -1, 0, +1
   for dNat in [:8] do
     let d := BitVec.ofNat 3 dNat
-    inputs := pushInp false (mkCInstr false 0b011111#6 d 0b000#3) 0xCAFE#16 inputs -- dest = D+1
-    inputs := pushInp false (mkCInstr true  0b000010#6 d 0b000#3) 0x0001#16 inputs -- dest = D+M
+    for jNat in [:8] do
+      let j := BitVec.ofNat 3 jNat
+      for c in signComps do
+        inputs := pushInp false (mkAInstr (BitVec.ofNat 15 (0x0100 + dNat * 32 + jNat * 4))) 0x0000#16 inputs
+        inputs := pushInp false (mkCInstr false c d j) 0x0000#16 inputs
 
-  -- 5. All 8 jump conditions x {negative, zero, positive} outputs
-  let signComps : List (BitVec 6) := [0b111010#6, 0b101010#6, 0b111111#6] -- -1, 0, +1
-  for jNat in [:8] do
-    let j := BitVec.ofNat 3 jNat
-    for c in signComps do
-      inputs := pushInp false (mkAInstr (BitVec.ofNat 15 (0x0100 + jNat * 16))) 0x0000#16 inputs
-      inputs := pushInp false (mkCInstr false c 0b000#3 j) 0x0000#16 inputs
+  -- 5. Simultaneous A-write and jump hazard: `A=D;JMP` (jump target must use old `A`, next `A` becomes `D`)
+  inputs := pushInp false (mkAInstr 0x0200#15) 0x0000#16 inputs
+  inputs := pushInp false (mkCInstr false 0b110000#6 0b010#3 0b000#3) 0x0000#16 inputs -- D=A (0x0200)
+  inputs := pushInp false (mkAInstr 0x0040#15) 0x0000#16 inputs                        -- A=0x0040
+  inputs := pushInp false (mkCInstr false 0b001100#6 0b100#3 0b111#3) 0x0000#16 inputs -- A=D;JMP -> PC=0x0040, A=0x0200
+  inputs := pushInp false (mkCInstr false 0b110000#6 0b001#3 0b000#3) 0x0000#16 inputs -- M=A (observe A=0x0200, PC=0x0040)
 
   -- 6. PC wrap-around boundary: jump to 0x7FFF then step
   inputs := pushInp false (mkAInstr 0x7FFF#15) 0x0000#16 inputs
@@ -111,7 +112,8 @@ def genCpuTrace : List String := Id.run do
   inputs := pushInp false (mkAInstr 0x0005#15) 0x0000#16 inputs -- PC wraps 0x7FFF -> 0x8000 (pc[14:0]=0)
   inputs := pushInp false (mkAInstr 0x0006#15) 0x0000#16 inputs
 
-  -- 7. Mid-stream reset invariance check (A and D preserved, PC -> 0)
+  -- 7. Mid-stream reset invariance check and reset during M=D (A and D preserved, PC -> 0)
+  inputs := pushInp true (mkCInstr false 0b001100#6 0b001#3 0b000#3) 0xAAAA#16 inputs  -- reset=1 during M=D
   inputs := pushInp true 0xFFFF#16 0xAAAA#16 inputs
   inputs := pushInp false (mkCInstr false 0b001100#6 0b001#3 0b000#3) 0x0000#16 inputs -- M=D (observe D)
   inputs := pushInp false (mkCInstr false 0b110000#6 0b001#3 0b000#3) 0x0000#16 inputs -- M=A (observe A)

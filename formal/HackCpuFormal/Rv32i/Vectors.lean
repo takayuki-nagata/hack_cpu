@@ -24,7 +24,7 @@ def genAluVectors : List String := Id.run do
   for _ in [:512] do
     let (a, g1) := g.nextBv32
     let (b, g2) := g1.nextBv32
-    let (opNat, g3) := g2.nextNat 12
+    let (opNat, g3) := g2.nextNat 16
     g := g3
     let op := BitVec.ofNat 4 opNat
     let r := rv32iAlu a b op
@@ -58,8 +58,115 @@ def genDecodeVectors : List String := Id.run do
       s!"{bvToHex inst} {bvToBin d.opcode} {bvToBin d.rd} {bvToBin d.funct3} {bvToBin d.rs1} {bvToBin d.rs2} {bvToBin d.funct7} {bvToHex d.imm} {bvToHex d.csrAddr} {bvToHex d.uimm}"
   return lines.toList
 
+/-- Input bundle for standalone `rtl/rv32i/rv32i_csrs.vhd` differential testing. -/
+private structure CsrUnitVec where
+  reset      : Bool := false
+  timerIrq   : Bool := false
+  extIrq     : Bool := false
+  swIrq      : Bool := false
+  csrOp      : BitVec 3 := 0#3
+  csrAddr    : BitVec 12 := 0#12
+  csrWdata   : BitVec 32 := 0#32
+  trapEntry  : Bool := false
+  trapCause  : BitVec 32 := 0#32
+  trapPc     : BitVec 32 := 0#32
+  trapVal    : BitVec 32 := 0#32
+  trapReturn : Bool := false
+
+/-- Generate cycle-accurate golden vectors for `rtl/rv32i/rv32i_csrs.vhd`.
+    Format: `<rst> <tIrq> <eIrq> <sIrq> <csrOp_bin3> <csrAddr_hex3> <csrWdata_hex8> <trapEntry> <trapCause_hex8> <trapPc_hex8> <trapVal_hex8> <trapRet> <expRdata_hex8> <expIrqPend> <expMtvec_hex8> <expMepc_hex8>` -/
+def genCsrsVectors : List String := Id.run do
+  let mut vecs : Array CsrUnitVec := #[]
+  let push (v : CsrUnitVec) (arr : Array CsrUnitVec) := arr.push v
+
+  -- 1. Reset cycles
+  vecs := push { reset := true } vecs
+  vecs := push { reset := true, csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSTATUS, csrWdata := 0xFFFFFFFF#32 } vecs
+
+  -- 2. Read/Write across all 9 architectural CSRs + unmapped addresses
+  let csrAddrs := [CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH,
+                   CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MIP, 0x000#12, 0xFFF#12]
+  for addr in csrAddrs do
+    vecs := push { csrOp := FUNCT3_CSRRW,  csrAddr := addr, csrWdata := 0xA5A55A5A#32 } vecs
+    vecs := push { csrOp := 0#3,           csrAddr := addr } vecs
+    vecs := push { csrOp := FUNCT3_CSRRS,  csrAddr := addr, csrWdata := 0x0000FFFF#32 } vecs
+    vecs := push { csrOp := FUNCT3_CSRRC,  csrAddr := addr, csrWdata := 0x00FF00FF#32 } vecs
+    vecs := push { csrOp := FUNCT3_CSRRWI, csrAddr := addr, csrWdata := 0x0000001F#32 } vecs
+    vecs := push { csrOp := FUNCT3_CSRRSI, csrAddr := addr, csrWdata := 0x00000008#32 } vecs
+    vecs := push { csrOp := FUNCT3_CSRRCI, csrAddr := addr, csrWdata := 0x00000008#32 } vecs
+
+  -- 3. Exhaustive 2^7 combinations of (mstatus.MIE, mie.{MTIE,MEIE,MSIE}, timerIrq, extIrq, swIrq)
+  for mask in [:128] do
+    let gMie := (mask &&& 1) != 0
+    let mtie := (mask &&& 2) != 0
+    let meie := (mask &&& 4) != 0
+    let msie := (mask &&& 8) != 0
+    let tIrq := (mask &&& 16) != 0
+    let eIrq := (mask &&& 32) != 0
+    let sIrq := (mask &&& 64) != 0
+    let mstatusVal : BitVec 32 := if gMie then 0x00000008#32 else 0x00000000#32
+    let mieVal : BitVec 32 :=
+      (if mtie then (1#32 <<< 7) else 0#32) |||
+      (if meie then (1#32 <<< 11) else 0#32) |||
+      (if msie then (1#32 <<< 3) else 0#32)
+    vecs := push { csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSTATUS, csrWdata := mstatusVal } vecs
+    vecs := push { csrOp := FUNCT3_CSRRW, csrAddr := CSR_MIE,     csrWdata := mieVal } vecs
+    vecs := push { csrAddr := CSR_MIP, timerIrq := tIrq, extIrq := eIrq, swIrq := sIrq } vecs
+
+  -- 4. Trap entry & MRET stack transitions (MIE -> MPIE -> MIE) + priority over concurrent csrOp
+  vecs := push { csrOp := FUNCT3_CSRRW, csrAddr := CSR_MTVEC,   csrWdata := 0x00000100#32 } vecs
+  vecs := push { csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSTATUS, csrWdata := 0x00000008#32 } vecs
+  vecs := push { trapEntry := true, trapCause := 0x80000007#32, trapPc := 0x00000044#32, trapVal := 0xCAFEBABE#32,
+                 csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSCRATCH, csrWdata := 0xDEADBEEF#32 } vecs
+  vecs := push { csrAddr := CSR_MSTATUS } vecs
+  vecs := push { csrAddr := CSR_MEPC } vecs
+  vecs := push { csrAddr := CSR_MCAUSE } vecs
+  vecs := push { csrAddr := CSR_MTVAL } vecs
+  vecs := push { csrAddr := CSR_MSCRATCH } vecs
+  vecs := push { trapReturn := true, csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSCRATCH, csrWdata := 0x11111111#32 } vecs
+  vecs := push { csrAddr := CSR_MSTATUS } vecs
+
+  -- 5. Seeded random CSR operations (256 cycles)
+  let mut g := Prng.init 0xC5200001
+  for idx in [:256] do
+    let (addrIdx, g1) := g.nextNat csrAddrs.length
+    let (opNat, g2) := g1.nextNat 8
+    let (wdata, g3) := g2.nextBv32
+    let (flags, g4) := g3.nextNat 64
+    g := g4
+    let addr := csrAddrs.getD addrIdx CSR_MSCRATCH
+    let rst := (idx == 200)
+    let tEntry := (flags &&& 1) != 0 && !rst
+    let tRet := !tEntry && ((flags &&& 2) != 0) && !rst
+    vecs := push {
+      reset := rst
+      timerIrq := (flags &&& 4) != 0
+      extIrq := (flags &&& 8) != 0
+      swIrq := (flags &&& 16) != 0
+      csrOp := BitVec.ofNat 3 opNat
+      csrAddr := addr
+      csrWdata := wdata
+      trapEntry := tEntry
+      trapCause := wdata
+      trapPc := wdata &&& 0xFFFFFFFC#32
+      trapVal := wdata
+      trapReturn := tRet
+    } vecs
+
+  let mut csrs : CsrState := {}
+  let mut lines : Array String := #[]
+  for v in vecs do
+    let rdata := readCsr csrs v.csrAddr v.timerIrq v.extIrq v.swIrq
+    let pend  := isIrqPending csrs v.timerIrq v.extIrq v.swIrq
+    lines := lines.push
+      s!"{boolToBit v.reset} {boolToBit v.timerIrq} {boolToBit v.extIrq} {boolToBit v.swIrq} {bvToBin v.csrOp} {bvToHex v.csrAddr} {bvToHex v.csrWdata} {boolToBit v.trapEntry} {bvToHex v.trapCause} {bvToHex v.trapPc} {bvToHex v.trapVal} {boolToBit v.trapReturn} {bvToHex rdata} {boolToBit pend} {bvToHex csrs.mtvec} {bvToHex csrs.mepc}"
+    csrs := stepCsrs csrs v.reset v.csrAddr v.csrWdata v.csrOp
+              v.trapEntry v.trapCause v.trapPc v.trapVal v.trapReturn
+              v.timerIrq v.extIrq v.swIrq
+  return lines.toList
+
 /-- Generate cycle-accurate golden trace for `rtl/rv32i/rv32i_cpu.vhd`.
-    Format: `<rst> <tIrq> <eIrq> <sIrq> <instr_hex8> <dataIn_hex8> <expPc_hex8> <expAddr_hex8> <expDataOut_hex8> <expMemW>` -/
+    Format: `<rst> <tIrq> <eIrq> <sIrq> <instr_hex8> <dataIn_hex8> <expPc_hex8> <expAddr_hex8> <expDataOut_hex8> <expMemW> <expMemWstrb_bin4>` -/
 def genCpuTrace : List String := Id.run do
   let mut inputs : Array Rv32iInput := #[]
   let push (rst : Bool) (instr : BitVec 32) (dataIn : BitVec 32 := 0#32)
@@ -69,9 +176,9 @@ def genCpuTrace : List String := Id.run do
   let observe (reg : BitVec 5) (arr : Array Rv32iInput) :=
     push false (encS 0#12 reg 0#5 0b010#3) 0#32 false false false arr
 
-  -- 1. Reset
+  -- 1. Reset (including reset=1 while instr is SW to verify memWrite/memWstrb suppression)
   inputs := push true 0#32 0#32 false false false inputs
-  inputs := push true 0xFFFFFFFF#32 0#32 false false false inputs
+  inputs := push true (encS 0#12 1#5 0#5 0b010#3) 0#32 false false false inputs
 
   -- 2. x0 hardwired-zero invariant check
   inputs := push false (encI 0x7FF#12 0#5 FUNCT3_ADD_SUB 0#5 OPCODE_I_TYPE) 0#32 false false false inputs -- ADDI x0, x0, 2047
@@ -107,43 +214,82 @@ def genCpuTrace : List String := Id.run do
     inputs := push false (encR f7 2#5 1#5 f3 11#5) 0#32 false false false inputs
     inputs := observe 11#5 inputs
 
-  -- 5. Sub-word Loads (LB, LBU, LH, LHU, LW) across byte offsets 0..3
+  -- 5. Sub-word Loads (LB, LBU, LH, LHU, LW) and Sub-word Stores (SB, SH, SW) across byte offsets 0..3
   let sampleWord : BitVec 32 := 0x817F8001#32
   for off in [0#12, 1#12, 2#12, 3#12] do
     for f3 in [0b000#3, 0b100#3, 0b001#3, 0b101#3, 0b010#3] do
       inputs := push false (encI off 0#5 f3 12#5 OPCODE_LOAD) sampleWord false false false inputs
       inputs := observe 12#5 inputs
+  -- Sub-word Stores (SB, SH, SW) with non-zero upper bytes in rs2 (x7 = 0xFFFFFAAA)
+  for off in [0#12, 1#12, 2#12, 3#12] do
+    inputs := push false (encS off 7#5 0#5 0b000#3) 0#32 false false false inputs -- SB
+  for off in [0#12, 2#12] do
+    inputs := push false (encS off 7#5 0#5 0b001#3) 0#32 false false false inputs -- SH
+  inputs := push false (encS 0#12 7#5 0#5 0b010#3) 0#32 false false false inputs   -- SW
 
   -- 6. Branches (BEQ, BNE, BLT, BGE, BLTU, BGEU) on signed/unsigned boundaries (x1=0x80000000, x2=0x7FFFFFFF)
   for f3 in [FUNCT3_BEQ, FUNCT3_BNE, FUNCT3_BLT, FUNCT3_BGE, FUNCT3_BLTU, FUNCT3_BGEU] do
     inputs := push false (encB 0x0010#13 2#5 1#5 f3) 0#32 false false false inputs
     inputs := push false (encB 0x1FF8#13 1#5 1#5 f3) 0#32 false false false inputs -- negative offset
 
-  -- 7. JAL & JALR (odd target address LSB masking)
+  -- 7. JAL, JALR (odd target address LSB masking + same-register rd == rs1 hazard), and FENCE
   inputs := push false (encJ 0x000100#21 13#5) 0#32 false false false inputs
   inputs := observe 13#5 inputs
   inputs := push false (encI 0x005#12 0#5 0b000#3 14#5 OPCODE_JALR) 0#32 false false false inputs -- target = 5 & ~1 = 4
   inputs := observe 14#5 inputs
+  inputs := push false (encI 0x004#12 14#5 0b000#3 14#5 OPCODE_JALR) 0#32 false false false inputs -- JALR x14, 4(x14)
+  inputs := observe 14#5 inputs
+  inputs := push false (encFence) 0#32 false false false inputs -- FENCE (NOP)
 
-  -- 8. Zicsr (CSRRW/CSRRS/CSRRC/CSRRWI/CSRRSI/CSRRCI) + MISA read-only + Trap/ECALL/EBREAK/MRET
+  -- 8. Zicsr (including atomic CSRRW rd == rs1), MISA read-only, Trap/IRQ Preemption & Priority
   inputs := push false (encCsr CSR_MTVEC 4#5 FUNCT3_CSRRW 15#5) 0#32 false false false inputs   -- mtvec = x4
   inputs := push false (encCsr CSR_MSCRATCH 1#5 FUNCT3_CSRRW 15#5) 0#32 false false false inputs
+  -- Atomic swap CSRRW x2, mscratch, x2 (rd == rs1)
+  inputs := push false (encCsr CSR_MSCRATCH 2#5 FUNCT3_CSRRW 2#5) 0#32 false false false inputs
+  inputs := observe 2#5 inputs
   inputs := push false (encCsr CSR_MSCRATCH 0#5 FUNCT3_CSRRS 15#5) 0#32 false false false inputs
   inputs := observe 15#5 inputs
   inputs := push false (encCsr CSR_MISA 3#5 FUNCT3_CSRRW 16#5) 0#32 false false false inputs    -- attempt write MISA
   inputs := push false (encCsr CSR_MISA 0#5 FUNCT3_CSRRS 16#5) 0#32 false false false inputs    -- still 0x40000100
   inputs := observe 16#5 inputs
-  -- Enable global MIE (bit 3) and timer MIE (bit 7)
-  inputs := push false (encCsr CSR_MSTATUS 0x08#5 FUNCT3_CSRRSI 0#5) 0#32 false false false inputs
+
+  -- 8a. Interrupt preemption without side effects (during ADDI and during SW)
+  inputs := push false (encCsr CSR_MSTATUS 0x08#5 FUNCT3_CSRRSI 0#5) 0#32 false false false inputs -- mstatus.MIE = 1
   inputs := push false (encI 0x080#12 0#5 FUNCT3_ADD_SUB 17#5 OPCODE_I_TYPE) 0#32 false false false inputs
-  inputs := push false (encCsr CSR_MIE 17#5 FUNCT3_CSRRW 0#5) 0#32 false false false inputs
-  -- Trigger Timer IRQ
-  inputs := push false (encI 0#12 0#5 FUNCT3_ADD_SUB 0#5 OPCODE_I_TYPE) 0#32 true false false inputs
+  inputs := push false (encCsr CSR_MIE 17#5 FUNCT3_CSRRW 0#5) 0#32 false false false inputs        -- mie = MTIE (bit 7)
+  -- Timer IRQ arrives while instruction is SW (memWrite/memWstrb must be suppressed!)
+  inputs := push false (encS 0#12 1#5 0#5 0b010#3) 0#32 true false false inputs
   inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 18#5) 0#32 false false false inputs
   inputs := observe 18#5 inputs
-  -- MRET
-  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
-  -- ECALL & EBREAK
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs         -- MRET
+  -- Timer IRQ arrives while instruction is ADDI x21, x0, 0x123 (x21 must NOT be written!)
+  inputs := push false (encI 0x123#12 0#5 FUNCT3_ADD_SUB 21#5 OPCODE_I_TYPE) 0#32 true false false inputs
+  inputs := observe 21#5 inputs
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs         -- MRET
+
+  -- 8b. Masked IRQ Priority: mie = MEIE only (bit 11 = 0x800), but BOTH timerIrq=1 and extIrq=1 asserted
+  -- Must record mcause = 0x8000000B (MEI), NOT 0x80000007 (masked MTI)!
+  inputs := push false (encU 0x00001#20 17#5 OPCODE_LUI) 0#32 false false false inputs             -- x17 = 0x1000
+  inputs := push false (encI 0x001#12 17#5 FUNCT3_SRL_SRA 17#5 OPCODE_I_TYPE) 0#32 false false false inputs -- x17 = 0x0800
+  inputs := push false (encCsr CSR_MIE 17#5 FUNCT3_CSRRW 0#5) 0#32 false false false inputs        -- mie = 0x0800 (MEIE)
+  inputs := push false (encI 0#12 0#5 FUNCT3_ADD_SUB 0#5 OPCODE_I_TYPE) 0#32 true true false inputs -- timerIrq=1 & extIrq=1
+  inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 22#5) 0#32 false false false inputs
+  inputs := observe 22#5 inputs
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs         -- MRET
+
+  -- 8c. Simultaneous enabled MEI + MSI + MTI priority (MEI > MSI > MTI)
+  inputs := push false (encI 0x088#12 17#5 FUNCT3_OR 17#5 OPCODE_I_TYPE) 0#32 false false false inputs -- x17 = 0x0888
+  inputs := push false (encCsr CSR_MIE 17#5 FUNCT3_CSRRW 0#5) 0#32 false false false inputs            -- mie = MEIE|MTIE|MSIE
+  inputs := push false (encI 0#12 0#5 FUNCT3_ADD_SUB 0#5 OPCODE_I_TYPE) 0#32 true true true inputs     -- all 3 IRQs -> MEI (11)
+  inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 23#5) 0#32 false false false inputs
+  inputs := observe 23#5 inputs
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs             -- MRET
+  inputs := push false (encI 0#12 0#5 FUNCT3_ADD_SUB 0#5 OPCODE_I_TYPE) 0#32 true false true inputs    -- MTI + MSI -> MSI (3)
+  inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 24#5) 0#32 false false false inputs
+  inputs := observe 24#5 inputs
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs             -- MRET
+
+  -- 8d. ECALL & EBREAK
   inputs := push false (encCsr 0x000#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
   inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 19#5) 0#32 false false false inputs
   inputs := observe 19#5 inputs
@@ -180,7 +326,7 @@ def genCpuTrace : List String := Id.run do
   for inp in inputs do
     let out := evalComb st inp
     lines := lines.push
-      s!"{boolToBit inp.reset} {boolToBit inp.timerIrq} {boolToBit inp.extIrq} {boolToBit inp.swIrq} {bvToHex inp.instr} {bvToHex inp.dataIn} {bvToHex out.pcOut} {bvToHex out.dataAddr} {bvToHex out.dataOut} {boolToBit out.memWrite}"
+      s!"{boolToBit inp.reset} {boolToBit inp.timerIrq} {boolToBit inp.extIrq} {boolToBit inp.swIrq} {bvToHex inp.instr} {bvToHex inp.dataIn} {bvToHex out.pcOut} {bvToHex out.dataAddr} {bvToHex out.dataOut} {boolToBit out.memWrite} {bvToBin out.memWstrb}"
     st := step st inp
   return lines.toList
 

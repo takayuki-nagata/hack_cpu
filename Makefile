@@ -81,6 +81,9 @@ test-formal-rv32i-unit: formal-gen
 	$(GHDL) -a $(GHDLFLAGS) rtl/rv32i/rv32i_types.vhd rtl/rv32i/rv32i_decode.vhd testbench/formal/rv32i_decode_diff_tb.vhd
 	$(GHDL) -e $(GHDLFLAGS) rv32i_decode_diff_tb
 	$(GHDL) -r $(GHDLFLAGS) rv32i_decode_diff_tb
+	$(GHDL) -a $(GHDLFLAGS) rtl/rv32i/rv32i_types.vhd rtl/rv32i/rv32i_csrs.vhd testbench/formal/rv32i_csrs_diff_tb.vhd
+	$(GHDL) -e $(GHDLFLAGS) rv32i_csrs_diff_tb
+	$(GHDL) -r $(GHDLFLAGS) rv32i_csrs_diff_tb
 
 test-formal-rv32i: test-formal-rv32i-unit
 	$(GHDL) -a $(GHDLFLAGS) $(RTL_RV32I) rtl/rv32i/rv32i_cpu.vhd testbench/formal/rv32i_cpu_diff_tb.vhd
@@ -88,6 +91,9 @@ test-formal-rv32i: test-formal-rv32i-unit
 	$(GHDL) -r $(GHDLFLAGS) rv32i_cpu_diff_tb
 
 test-formal-unified: formal-gen
+	$(GHDL) -a $(GHDLFLAGS) rtl/rv32i/rv32i_types.vhd rtl/unified/auto_mode_detector.vhd testbench/formal/auto_mode_detector_diff_tb.vhd
+	$(GHDL) -e $(GHDLFLAGS) auto_mode_detector_diff_tb
+	$(GHDL) -r $(GHDLFLAGS) auto_mode_detector_diff_tb
 	$(GHDL) -a $(GHDLFLAGS) $(RTL_UNIFIED) testbench/formal/unified_cpu_diff_tb.vhd
 	$(GHDL) -e $(GHDLFLAGS) unified_cpu_diff_tb
 	$(GHDL) -r $(GHDLFLAGS) unified_cpu_diff_tb

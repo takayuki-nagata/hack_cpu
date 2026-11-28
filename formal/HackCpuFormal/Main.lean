@@ -20,7 +20,9 @@ def main (args : List String) : IO Unit := do
     IO.println "[gen-vectors] Generating RV32I 32-bit golden traces..."
     writeLines (outDir / "rv32i_alu.vec") HackCpuFormal.Rv32i.genAluVectors
     writeLines (outDir / "rv32i_decode.vec") HackCpuFormal.Rv32i.genDecodeVectors
+    writeLines (outDir / "rv32i_csrs.vec") HackCpuFormal.Rv32i.genCsrsVectors
     writeLines (outDir / "rv32i_cpu.vec") HackCpuFormal.Rv32i.genCpuTrace
   if target == "all" || target == "unified" then
     IO.println "[gen-vectors] Generating Unified dual-ISA golden traces..."
+    writeLines (outDir / "auto_mode_detector.vec") HackCpuFormal.Unified.genModeDetVectors
     writeLines (outDir / "unified_cpu.vec") HackCpuFormal.Unified.genUnifiedTrace

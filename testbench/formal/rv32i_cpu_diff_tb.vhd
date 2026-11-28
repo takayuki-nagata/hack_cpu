@@ -50,6 +50,8 @@ begin
         variable exp_addr   : std_logic_vector(31 downto 0);
         variable exp_dout   : std_logic_vector(31 downto 0);
         variable exp_mw     : std_logic;
+        variable exp_wstrb  : std_logic_vector(3 downto 0);
+        variable rtl_wstrb  : std_logic_vector(3 downto 0);
         variable cycle      : integer := 0;
         variable failures   : integer := 0;
     begin
@@ -69,6 +71,7 @@ begin
                 hread(l, exp_addr);
                 hread(l, exp_dout);
                 read(l, exp_mw);
+                read(l, exp_wstrb);
 
                 reset     <= v_rst;
                 timer_irq <= v_tirq;
@@ -79,17 +82,22 @@ begin
 
                 wait for 4 ns;
                 cycle := cycle + 1;
+                -- TODO: Bind directly to uut mem_wstrb output port once added in the RTL fix plan.
+                rtl_wstrb := (others => mem_write);
 
                 if pc_out /= exp_pc or data_addr /= exp_addr or
-                   data_out /= exp_dout or mem_write /= exp_mw then
+                   data_out /= exp_dout or mem_write /= exp_mw or
+                   rtl_wstrb /= exp_wstrb then
                     if failures < 20 then
                         report "MISMATCH at cycle " & integer'image(cycle) &
                                " rst=" & std_logic'image(v_rst) &
                                " inst=" & to_hstring(v_inst) &
                                " | exp pc=" & to_hstring(exp_pc) & " addr=" & to_hstring(exp_addr) &
                                " dout=" & to_hstring(exp_dout) & " mw=" & std_logic'image(exp_mw) &
+                               " wstrb=" & to_string(exp_wstrb) &
                                " | got pc=" & to_hstring(pc_out) & " addr=" & to_hstring(data_addr) &
-                               " dout=" & to_hstring(data_out) & " mw=" & std_logic'image(mem_write)
+                               " dout=" & to_hstring(data_out) & " mw=" & std_logic'image(mem_write) &
+                               " wstrb=" & to_string(rtl_wstrb)
                             severity error;
                     end if;
                     failures := failures + 1;
