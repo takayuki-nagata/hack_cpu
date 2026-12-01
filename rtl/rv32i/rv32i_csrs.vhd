@@ -124,7 +124,7 @@ begin
             else
                 -- 1. Trap Entry Priority (Hardware Interrupt or ECALL/Exception)
                 if trap_entry = '1' then
-                    mepc       <= trap_pc;
+                    mepc       <= trap_pc(31 downto 2) & "00"; -- WARL: mepc[1:0] = 0 for IALIGN=32
                     mcause     <= trap_cause;
                     mtval      <= trap_val;
                     mstatus(7) <= mstatus(3); -- MPIE <= MIE
@@ -155,7 +155,7 @@ begin
                         when CSR_MIE       => mie      <= write_val;
                         when CSR_MTVEC     => mtvec    <= write_val;
                         when CSR_MSCRATCH  => mscratch <= write_val;
-                        when CSR_MEPC      => mepc     <= write_val;
+                        when CSR_MEPC      => mepc     <= write_val(31 downto 2) & "00"; -- WARL: IALIGN=32
                         when CSR_MCAUSE    => mcause   <= write_val;
                         when CSR_MTVAL     => mtval    <= write_val;
                         when others        => null;

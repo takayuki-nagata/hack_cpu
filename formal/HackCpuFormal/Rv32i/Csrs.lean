@@ -148,7 +148,7 @@ def writeCsr (csrs : CsrState) (addr : BitVec 12) (wval : BitVec 32) : CsrState 
   else if addr == CSR_MIE then { csrs with mie := wval }
   else if addr == CSR_MTVEC then { csrs with mtvec := wval }
   else if addr == CSR_MSCRATCH then { csrs with mscratch := wval }
-  else if addr == CSR_MEPC then { csrs with mepc := wval }
+  else if addr == CSR_MEPC then { csrs with mepc := wval &&& 0xFFFFFFFC#32 }
   else if addr == CSR_MCAUSE then { csrs with mcause := wval }
   else if addr == CSR_MTVAL then { csrs with mtval := wval }
   else csrs
@@ -169,7 +169,7 @@ def stepCsrs (csrs : CsrState) (reset : Bool)
     let mstatus1 := setBit32 csrs.mstatus 7 oldMie
     let mstatus2 := setBit32 mstatus1 3 false
     { csrs with
-      mepc    := trapPc
+      mepc    := trapPc &&& 0xFFFFFFFC#32
       mcause  := trapCause
       mtval   := trapVal
       mstatus := mstatus2 }
@@ -220,8 +220,10 @@ theorem csr_mip_readonly (csrs : CsrState) (wdata : BitVec 32) (op : BitVec 3)
   · simp [stepCsrs, writeCsr, CSR_MIP, CSR_MSTATUS, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH,
           CSR_MEPC, CSR_MCAUSE, CSR_MTVAL]
 
-/-- Writing back `readCsr csrs addr t e s` into `addr` via `writeCsr` is always the identity on `CsrState`. -/
-theorem writeCsr_readCsr_id (csrs : CsrState) (addr : BitVec 12) (t e s : Bool) :
+/-- Writing back `readCsr csrs addr t e s` into `addr` via `writeCsr` is always the identity on `CsrState`
+    when `mepc` satisfies the `IALIGN=32` alignment invariant (`mepc[1:0] = 0`). -/
+theorem writeCsr_readCsr_id (csrs : CsrState) (addr : BitVec 12) (t e s : Bool)
+    (hmepc : csrs.mepc &&& 0xFFFFFFFC#32 = csrs.mepc) :
     writeCsr csrs addr (readCsr csrs addr t e s) = csrs := by
   cases csrs
   by_cases h1 : addr == CSR_MSTATUS
@@ -233,7 +235,8 @@ theorem writeCsr_readCsr_id (csrs : CsrState) (addr : BitVec 12) (t e s : Bool) 
       · by_cases h4 : addr == CSR_MSCRATCH
         · have heq := eq_of_beq h4; subst heq; rfl
         · by_cases h5 : addr == CSR_MEPC
-          · have heq := eq_of_beq h5; subst heq; rfl
+          · have heq := eq_of_beq h5; subst heq
+            simp [writeCsr, readCsr, CSR_MEPC, CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, hmepc]
           · by_cases h6 : addr == CSR_MCAUSE
             · have heq := eq_of_beq h6; subst heq; rfl
             · by_cases h7 : addr == CSR_MTVAL
@@ -241,24 +244,25 @@ theorem writeCsr_readCsr_id (csrs : CsrState) (addr : BitVec 12) (t e s : Bool) 
               · simp [writeCsr, h1, h2, h3, h4, h5, h6, h7]
 
 /-- Executing `CSRRS`/`CSRRSI`/`CSRRC`/`CSRRCI` with `wdata = 0#32` (`rs1 = x0` or `uimm = 0`)
-    is a pure state no-op across all CSR addresses. -/
+    is a pure state no-op across all CSR addresses (given `IALIGN=32` aligned `mepc`). -/
 theorem stepCsrs_set_clear_zero_noop (csrs : CsrState) (addr : BitVec 12) (op : BitVec 3)
     (cause pc val : BitVec 32) (t e s : Bool)
+    (hmepc : csrs.mepc &&& 0xFFFFFFFC#32 = csrs.mepc)
     (hop : op = FUNCT3_CSRRS ∨ op = FUNCT3_CSRRSI ∨ op = FUNCT3_CSRRC ∨ op = FUNCT3_CSRRCI) :
     stepCsrs csrs false addr 0#32 op false cause pc val false t e s = csrs := by
   have hor0 : ∀ x : BitVec 32, (x ||| 0#32) = x := by intro x; bv_decide
   have hand0 : ∀ x : BitVec 32, (x &&& 0xFFFFFFFF#32) = x := by intro x; bv_decide
   rcases hop with rfl | rfl | rfl | rfl <;>
     simp [stepCsrs, FUNCT3_CSRRS, FUNCT3_CSRRSI, FUNCT3_CSRRC, FUNCT3_CSRRCI,
-          FUNCT3_CSRRW, FUNCT3_CSRRWI, hor0, hand0, writeCsr_readCsr_id]
+          FUNCT3_CSRRW, FUNCT3_CSRRWI, hor0, hand0, writeCsr_readCsr_id _ _ _ _ _ hmepc]
 
-/-- Trap entry saves `trapPc` into `mepc`, records `mcause` and `mtval`, disables global `MIE` (bit 3),
+/-- Trap entry saves 4-byte-aligned `trapPc` into `mepc`, records `mcause` and `mtval`, disables global `MIE` (bit 3),
     copies previous `MIE` into `MPIE` (bit 7), and preserves `mie`, `mtvec`, and `mscratch`. -/
 theorem trap_entry_updates_mstatus_and_mepc (csrs : CsrState)
     (addr : BitVec 12) (wdata : BitVec 32) (op : BitVec 3)
     (cause pc val : BitVec 32) (ret t e s : Bool) :
     let next := stepCsrs csrs false addr wdata op true cause pc val ret t e s
-    next.mepc = pc ∧
+    next.mepc = (pc &&& 0xFFFFFFFC#32) ∧
     next.mcause = cause ∧
     next.mtval = val ∧
     next.mstatus.getLsbD 3 = false ∧

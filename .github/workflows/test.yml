@@ -17,13 +17,16 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install GHDL, Make, Python3, and RISC-V GCC Toolchain
+      - name: Install GHDL, Make, Python3, QEMU, and RISC-V GCC Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y ghdl make python3 gcc-riscv64-linux-gnu || sudo apt-get install -y gcc-riscv64-unknown-elf
+          sudo apt-get install -y ghdl make python3 qemu-system-misc gcc-riscv64-linux-gnu || sudo apt-get install -y ghdl make python3 qemu-system-misc gcc-riscv64-unknown-elf
 
       - name: Execute All Test Suites
         run: make test
+
+      - name: Verify Arch-Test Harness Negative Self-Tests
+        run: python3 scripts/run_arch_test.py --self-test-negative
 
   formal:
     name: Lean 4 Formal Proofs & Model-RTL Differential Tests

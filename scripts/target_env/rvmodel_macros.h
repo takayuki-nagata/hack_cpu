@@ -1,26 +1,14 @@
 #ifndef RVMODEL_MACROS_H
 #define RVMODEL_MACROS_H
+#define _SAIL_MACROS_H
 
-#define RVMODEL_HALT \
+#define RVMODEL_HALT_PASS \
     li x1, 0x1000; \
     jalr x0, x1, 0;
 
-#define RVMODEL_HALT_PASS RVMODEL_HALT
-#define RVMODEL_HALT_FAIL RVMODEL_HALT
-
-#define RVMODEL_DATA_BEGIN \
-    .pushsection .tohost, "aw", @progbits; \
-    .align 4; \
-    .global begin_signature; \
-begin_signature: \
-    .popsection;
-
-#define RVMODEL_DATA_END \
-    .pushsection .tohost, "aw", @progbits; \
-    .align 4; \
-    .global end_signature; \
-end_signature: \
-    .popsection;
+#define RVMODEL_HALT_FAIL \
+    li x1, 0x2000; \
+    jalr x0, x1, 0;
 
 #define RVMODEL_DATA_SECTION
 

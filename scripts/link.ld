@@ -1,11 +1,20 @@
 OUTPUT_ARCH( "riscv" )
-ENTRY( rvmodel_boot )
+ENTRY( rvtest_entry_point )
 
 SECTIONS
 {
-  . = 0x00000000;
+  . = 0x80000000;
+  .text.init : {
+    *(.text.init*)
+  }
+  .text.rvtest : {
+    *(.text.rvtest*)
+  }
   .text : {
-    *(.text*)
+    *(.text)
+  }
+  .rodata : {
+    *(.rodata*)
   }
   .data : {
     *(.data*)
@@ -15,5 +24,8 @@ SECTIONS
   }
   .bss : {
     *(.bss*)
+  }
+  .text.rvmodel : {
+    *(.text.rvmodel*)
   }
 }

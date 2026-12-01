@@ -499,7 +499,7 @@ theorem irq_preempts_without_side_effects (s : Rv32iState) (inp : Rv32iInput)
     (evalComb s inp).memWrite = false ∧
     (step s inp).regs = s.regs ∧
     (step s inp).pc = s.csrs.mtvec ∧
-    (step s inp).csrs.mepc = s.pc ∧
+    (step s inp).csrs.mepc = (s.pc &&& 0xFFFFFFFC#32) ∧
     (step s inp).csrs.mcause = selectIrqCause s.csrs inp.timerIrq inp.extIrq inp.swIrq := by
   simp [evalComb, step, stepCsrs, hres, hirq]
 

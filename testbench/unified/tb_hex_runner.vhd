@@ -8,9 +8,11 @@ use std.textio.all;
 
 entity tb_hex_runner is
     generic (
-        HEX_FILE_NAME       : string := "test.hex";
-        SIGNATURE_FILE_NAME : string := "signature.output";
-        MAX_CYCLES          : integer := 5000
+        HEX_FILE_NAME       : string  := "test.hex";
+        SIGNATURE_FILE_NAME : string  := "signature.output";
+        SIG_START_WORD      : integer := 0;
+        SIG_END_WORD        : integer := 0;
+        MAX_CYCLES          : integer := 100000
     );
 end tb_hex_runner;
 
@@ -35,7 +37,7 @@ architecture behavior of tb_hex_runner is
     end component;
 
     signal clk         : std_logic := '0';
-    signal reset       : std_logic := '0';
+    signal reset       : std_logic := '1';
     signal instr_in    : std_logic_vector(31 downto 0) := (others => '0');
     signal data_in     : std_logic_vector(31 downto 0) := (others => '0');
     signal pc_out      : std_logic_vector(31 downto 0);
@@ -47,14 +49,13 @@ architecture behavior of tb_hex_runner is
 
     constant clk_period : time := 10 ns;
 
-    -- 64KB Memory RAM (16384 x 32-bit words)
-    type ram_type is array (0 to 16383) of std_logic_vector(31 downto 0);
-    signal ram : ram_type := (others => (others => '0'));
+    -- 512KB RAM mapped at 0x80000000..0x8007FFFF (131072 x 32-bit words)
+    constant RAM_WORDS : integer := 131072;
+    type ram_type is array (0 to RAM_WORDS - 1) of std_logic_vector(31 downto 0);
 
-    -- Signature dumping markers
-    signal sig_start_addr : integer := 0;
-    signal sig_end_addr   : integer := 0;
-    signal sim_finished   : boolean := false;
+    -- Single-driver RAM initialized from HEX_FILE_NAME at time 0 inside ram_write_proc
+    signal ram          : ram_type := (others => (others => '0'));
+    signal sim_finished : boolean := false;
 
 begin
 
@@ -84,85 +85,132 @@ begin
         wait for clk_period / 2;
     end process;
 
-    -- Memory Loader Process (reads HEX_FILE_NAME)
-    load_proc : process
-        file hex_file : text;
-        variable file_status : file_open_status;
-        variable l : line;
-        variable hex_val : std_logic_vector(31 downto 0);
-        variable word_idx : integer := 0;
-        variable char_val : character;
+    -- Combinational instruction fetch:
+    --   0x00000000: lui  x1, 0x80000 (also latches RV32I mode in auto_mode_detector)
+    --   0x00000004: jalr x0, x1, 0   (jump to 0x80000000)
+    --   0x80000000..0x8007FFFF: RAM
+    instr_read_proc : process(pc_out, ram)
+        variable word_idx : integer;
     begin
-        file_open(file_status, hex_file, HEX_FILE_NAME, read_mode);
-        if file_status = open_ok then
-            while not endfile(hex_file) and word_idx < 16384 loop
+        if pc_out = x"00000000" then
+            instr_in <= x"800000B7"; -- lui x1, 0x80000
+        elsif pc_out = x"00000004" then
+            instr_in <= x"00008067"; -- jalr x0, x1, 0
+        elsif pc_out(31 downto 19) = "1000000000000" then
+            word_idx := to_integer(unsigned(pc_out(18 downto 2)));
+            instr_in <= ram(word_idx);
+        else
+            instr_in <= (others => '0');
+        end if;
+    end process;
+
+    -- Combinational data read (single-cycle CPU semantics)
+    data_read_proc : process(data_addr, ram)
+        variable word_idx : integer;
+    begin
+        if data_addr(31 downto 19) = "1000000000000" then
+            word_idx := to_integer(unsigned(data_addr(18 downto 2)));
+            data_in <= ram(word_idx);
+        else
+            data_in <= (others => '0');
+        end if;
+    end process;
+
+    -- Synchronous data write + time-0 HEX loader (sole driver of ram)
+    ram_write_proc : process(clk)
+        file hex_file        : text;
+        variable file_status : file_open_status;
+        variable l           : line;
+        variable hex_val     : std_logic_vector(31 downto 0);
+        variable load_idx    : integer := 0;
+        variable initialized : boolean := false;
+        variable word_idx    : integer;
+    begin
+        if not initialized then
+            file_open(file_status, hex_file, HEX_FILE_NAME, read_mode);
+            assert file_status = open_ok
+                report "FAIL: tb_hex_runner could not open hex file: " & HEX_FILE_NAME
+                severity failure;
+
+            while not endfile(hex_file) loop
                 readline(hex_file, l);
-                if l'length >= 8 then
+                if l'length > 0 then
+                    assert load_idx < RAM_WORDS
+                        report "FAIL: tb_hex_runner hex image exceeds RAM capacity (" &
+                               integer'image(RAM_WORDS) & " words)"
+                        severity failure;
                     hread(l, hex_val);
-                    ram(word_idx) <= hex_val;
-                    word_idx := word_idx + 1;
+                    ram(load_idx) <= hex_val;
+                    load_idx := load_idx + 1;
                 end if;
             end loop;
             file_close(hex_file);
-        end if;
-        wait;
-    end process;
 
-    -- Synchronous Memory Read/Write
-    process(clk)
-        variable inst_idx : integer;
-        variable data_idx : integer;
-    begin
-        if rising_edge(clk) then
-            inst_idx := to_integer(unsigned(pc_out(15 downto 2)));
-            if inst_idx >= 0 and inst_idx < 16384 then
-                instr_in <= ram(inst_idx);
-            else
-                instr_in <= (others => '0');
-            end if;
-
-            data_idx := to_integer(unsigned(data_addr(15 downto 2)));
-            if data_idx >= 0 and data_idx < 16384 then
-                data_in <= ram(data_idx);
-                if mem_write = '1' then
-                    if mem_wstrb(0) = '1' then ram(data_idx)(7 downto 0)   <= data_out(7 downto 0);   end if;
-                    if mem_wstrb(1) = '1' then ram(data_idx)(15 downto 8)  <= data_out(15 downto 8);  end if;
-                    if mem_wstrb(2) = '1' then ram(data_idx)(23 downto 16) <= data_out(23 downto 16); end if;
-                    if mem_wstrb(3) = '1' then ram(data_idx)(31 downto 24) <= data_out(31 downto 24); end if;
-                end if;
+            assert load_idx > 0
+                report "FAIL: tb_hex_runner loaded 0 words from hex file: " & HEX_FILE_NAME
+                severity failure;
+            initialized := true;
+        elsif rising_edge(clk) then
+            if reset = '0' and mem_write = '1' and data_addr(31 downto 19) = "1000000000000" then
+                word_idx := to_integer(unsigned(data_addr(18 downto 2)));
+                if mem_wstrb(0) = '1' then ram(word_idx)(7 downto 0)   <= data_out(7 downto 0);   end if;
+                if mem_wstrb(1) = '1' then ram(word_idx)(15 downto 8)  <= data_out(15 downto 8);  end if;
+                if mem_wstrb(2) = '1' then ram(word_idx)(23 downto 16) <= data_out(23 downto 16); end if;
+                if mem_wstrb(3) = '1' then ram(word_idx)(31 downto 24) <= data_out(31 downto 24); end if;
             end if;
         end if;
     end process;
 
     -- Simulation Monitor & Signature Dump
     stim_proc : process
-        file sig_file : text;
-        variable l : line;
+        file sig_file        : text;
+        variable l           : line;
         variable cycle_count : integer := 0;
+        variable halted_pass : boolean := false;
     begin
         reset <= '1';
         wait for clk_period * 2;
         reset <= '0';
 
         while cycle_count < MAX_CYCLES loop
-            wait for clk_period;
+            wait until falling_edge(clk);
             cycle_count := cycle_count + 1;
-            
-            -- Detect unhandled exception / ECALL / exit code trap
-            if pc_out = x"00001000" or pc_out = x"00002000" or instr_in = x"00000073" then
+
+            if pc_out = x"00001000" then
+                assert active_mode = '1'
+                    report "FAIL: tb_hex_runner reached HALT_PASS while not in RV32I mode"
+                    severity failure;
+                halted_pass := true;
                 exit;
+            elsif pc_out = x"00002000" then
+                report "FAIL: tb_hex_runner reached RVMODEL_HALT_FAIL at cycle " &
+                       integer'image(cycle_count)
+                    severity failure;
             end if;
         end loop;
 
-        -- Dump Signature Memory File
+        assert halted_pass
+            report "FAIL: tb_hex_runner timed out after " & integer'image(MAX_CYCLES) &
+                   " cycles without reaching RVMODEL_HALT_PASS (last PC=" &
+                   to_hstring(pc_out) & ")"
+            severity failure;
+
+        assert SIG_END_WORD > SIG_START_WORD and SIG_START_WORD >= 0 and SIG_END_WORD <= RAM_WORDS
+            report "FAIL: tb_hex_runner invalid signature range [" &
+                   integer'image(SIG_START_WORD) & ", " & integer'image(SIG_END_WORD) & ")"
+            severity failure;
+
+        -- Dump Signature Memory Region [SIG_START_WORD, SIG_END_WORD)
         file_open(sig_file, SIGNATURE_FILE_NAME, write_mode);
-        for i in 0 to 63 loop
+        for i in SIG_START_WORD to SIG_END_WORD - 1 loop
             hwrite(l, ram(i));
             writeline(sig_file, l);
         end loop;
         file_close(sig_file);
 
-        report "tb_hex_runner completed signature dumping.";
+        report "PASS: tb_hex_runner reached RVMODEL_HALT_PASS in " &
+               integer'image(cycle_count) & " cycles and dumped " &
+               integer'image(SIG_END_WORD - SIG_START_WORD) & " signature words.";
         sim_finished <= true;
         wait;
     end process;
