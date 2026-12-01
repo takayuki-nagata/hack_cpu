@@ -683,10 +683,141 @@ def stepMachine (rom : Rom) (m : Machine)
   let mem' := updateMemStrobed m.mem comb.dataAddr comb.dataOut comb.memWstrb
   { cpu := cpu', mem := mem' }
 
+/-- Per-instruction `step` specification for `LUI rd, imm20`. -/
+theorem step_encode_lui (s : Rv32iState) (rd : BitVec 5) (imm20 : BitVec 20) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.lui rd imm20).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs.write rd (imm20 ++ 0#12) ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encU imm20 rd OPCODE_LUI (Or.inl rfl)
+  rcases hdec with ⟨hop, hrd, himm⟩
+  simp only [Instr.encode, step, selectAluInputs, evalBranch, hnoirq, hop, hrd, himm]
+  simp [stepCsrs, rv32iAlu, isValidCsrFunct3,
+        ALU_COPY_B, ALU_ADD, ALU_SUB, ALU_SLL, ALU_SLT, ALU_SLTU,
+        ALU_XOR, ALU_SRL, ALU_SRA, ALU_OR, ALU_AND,
+        OPCODE_LUI, OPCODE_AUIPC, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD, OPCODE_STORE,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `AUIPC rd, imm20`. -/
+theorem step_encode_auipc (s : Rv32iState) (rd : BitVec 5) (imm20 : BitVec 20) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.auipc rd imm20).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs.write rd (s.pc + (imm20 ++ 0#12)) ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encU imm20 rd OPCODE_AUIPC (Or.inr rfl)
+  rcases hdec with ⟨hop, hrd, himm⟩
+  simp only [Instr.encode, step, selectAluInputs, evalBranch, hnoirq, hop, hrd, himm]
+  simp [stepCsrs, rv32iAlu, isValidCsrFunct3, ALU_ADD,
+        OPCODE_LUI, OPCODE_AUIPC, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD, OPCODE_STORE,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `ADDI rd, rs1, imm12`. -/
+theorem step_encode_addi (s : Rv32iState) (rd rs1 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.immAlu (.addi imm12) rd rs1).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs.write rd (s.regs.read rs1 + imm12.signExtend 32) ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encI imm12 rs1 FUNCT3_ADD_SUB rd OPCODE_I_TYPE (Or.inl rfl)
+  rcases hdec with ⟨hop, hrd, hf3, hrs1, himm, _, _⟩
+  simp only [Instr.encode, ImmAluOp.toImm12, ImmAluOp.toFunct3,
+             step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, himm]
+  simp [stepCsrs, rv32iAlu, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
+        OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `ADD rd, rs1, rs2`. -/
+theorem step_encode_add (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.regAlu .add rd rs1 rs2).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs.write rd (s.regs.read rs1 + s.regs.read rs2) ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encR 0b0000000#7 rs2 rs1 FUNCT3_ADD_SUB rd
+  rcases hdec with ⟨hop, hrd, hf3, hrs1, hrs2, hf7⟩
+  simp only [Instr.encode, RegAluOp.toFunct7, RegAluOp.toFunct3,
+             step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, hrs2, hf7]
+  simp [stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
+        OPCODE_R_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `SUB rd, rs1, rs2`. -/
+theorem step_encode_sub (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.regAlu .sub rd rs1 rs2).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs.write rd (s.regs.read rs1 - s.regs.read rs2) ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encR 0b0100000#7 rs2 rs1 FUNCT3_ADD_SUB rd
+  rcases hdec with ⟨hop, hrd, hf3, hrs1, hrs2, hf7⟩
+  simp only [Instr.encode, RegAluOp.toFunct7, RegAluOp.toFunct3,
+             step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, hrs2, hf7]
+  simp [stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3, ALU_SUB, ALU_ADD, FUNCT3_ADD_SUB,
+        OPCODE_R_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `JAL rd, imm20`. -/
+theorem step_encode_jal (s : Rv32iState) (rd : BitVec 5) (imm20 : BitVec 20) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.jal rd imm20).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + (imm20 ++ 0#1).signExtend 32 ∧ s'.regs = s.regs.write rd (s.pc + 4#32) ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encJ (imm20 ++ 0#1) rd (by bv_decide)
+  rcases hdec with ⟨hop, hrd, himm⟩
+  simp only [Instr.encode, step, evalBranch, hnoirq, hop, hrd, himm]
+  simp [stepCsrs, isValidCsrFunct3,
+        OPCODE_LUI, OPCODE_AUIPC, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `ECALL`. -/
+theorem step_encode_ecall (s : Rv32iState) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.system .ecall).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.csrs.mtvec ∧ s'.regs = s.regs ∧
+    s'.csrs.mepc = (s.pc &&& 0xFFFFFFFC#32) ∧ s'.csrs.mcause = TrapCause.ecallM.toWord := by
+  have hdec := decode_encCsr 0x000#12 0#5 FUNCT3_PRIV 0#5
+  rcases hdec with ⟨hop, hcsr, _, hf3, _, _⟩
+  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hf3]
+  simp [stepCsrs, OPCODE_SYSTEM, FUNCT3_PRIV]
+
+/-- Per-instruction `step` specification for `MRET`. -/
+theorem step_encode_mret (s : Rv32iState) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.system .mret).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.csrs.mepc ∧ s'.regs = s.regs ∧
+    s'.csrs.mstatus.getLsbD 3 = s.csrs.mstatus.getLsbD 7 := by
+  have hdec := decode_encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5
+  rcases hdec with ⟨hop, hcsr, hrs1, hf3, _, _⟩
+  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hrs1, hf3]
+  have hmret := (mret_restores_mie s.csrs 0x302#12 0#32 0#3 0#32 s.pc 0#32 false false false).1
+  simp only [OPCODE_SYSTEM, FUNCT3_PRIV, FUNCT3_CSRRWI, FUNCT3_CSRRSI, FUNCT3_CSRRCI,
+             isValidCsrFunct3, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC,
+             OPCODE_LOAD, OPCODE_JAL, OPCODE_JALR, RegFile.read_zero]
+  refine ⟨rfl, rfl, ?_⟩
+  simpa using hmret
+
 /-- Execute `n` cycles of the closed RV32I machine (without external interrupts). -/
 def runMachine (rom : Rom) : Nat → Machine → Machine
   | 0, m => m
   | n + 1, m => runMachine rom n (stepMachine rom m)
+
+/-- Execute a sequence of cycles of the closed RV32I machine with per-cycle external interrupt inputs
+    `(timerIrq, extIrq, swIrq)`. -/
+def runMachineWithIrqs (rom : Rom) : List (Bool × Bool × Bool) → Machine → Machine
+  | [], m => m
+  | (t, e, sw) :: rest, m => runMachineWithIrqs rom rest (stepMachine rom m t e sw)
+
+theorem runMachineWithIrqs_append (rom : Rom) (xs ys : List (Bool × Bool × Bool)) (m : Machine) :
+    runMachineWithIrqs rom (xs ++ ys) m = runMachineWithIrqs rom ys (runMachineWithIrqs rom xs m) := by
+  induction xs generalizing m with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨t, e, sw⟩
+    exact ih (stepMachine rom m t e sw)
+
+theorem runMachine_eq_runMachineWithIrqs_none (rom : Rom) (n : Nat) (m : Machine) :
+    runMachine rom n m = runMachineWithIrqs rom (List.replicate n (false, false, false)) m := by
+  induction n generalizing m with
+  | zero => rfl
+  | succ k ih =>
+    simp only [runMachine, List.replicate_succ, runMachineWithIrqs]
+    exact ih (stepMachine rom m)
 
 /-- Note: `evalComb` outputs (`pcOut`, `dataAddr`, `dataOut`, `memWrite`, `memWstrb`) do not depend
     on `inp.dataIn`, ensuring absence of combinational memory-read-to-address loops. -/

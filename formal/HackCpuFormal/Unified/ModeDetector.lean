@@ -139,8 +139,8 @@ theorem rv32i_instr_boots_rv32i (i : Rv32i.Instr)
       simp only [isRiscvFirstInstr, encU, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD,
                  OPCODE_STORE, OPCODE_BRANCH, OPCODE_JAL, OPCODE_JALR, OPCODE_LUI, OPCODE_AUIPC]; bv_decide
     simp [Rv32i.Instr.encode, detectFirstInstr, h]
-  | jal rd imm21 =>
-    have h : isRiscvFirstInstr (encJ imm21 rd) = true := by
+  | jal rd imm20 =>
+    have h : isRiscvFirstInstr (encJ (imm20 ++ 0#1) rd) = true := by
       simp only [isRiscvFirstInstr, encJ, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD,
                  OPCODE_STORE, OPCODE_BRANCH, OPCODE_JAL]; bv_decide
     simp [Rv32i.Instr.encode, detectFirstInstr, h]
@@ -149,8 +149,8 @@ theorem rv32i_instr_boots_rv32i (i : Rv32i.Instr)
       simp only [isRiscvFirstInstr, encI, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD,
                  OPCODE_STORE, OPCODE_BRANCH, OPCODE_JAL, OPCODE_JALR]; bv_decide
     simp [Rv32i.Instr.encode, detectFirstInstr, h]
-  | branch cond rs1 rs2 imm13 =>
-    have h : isRiscvFirstInstr (encB imm13 rs2 rs1 cond.toFunct3) = true := by
+  | branch cond rs1 rs2 imm12 =>
+    have h : isRiscvFirstInstr (encB (imm12 ++ 0#1) rs2 rs1 cond.toFunct3) = true := by
       simp only [isRiscvFirstInstr, encB, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD,
                  OPCODE_STORE, OPCODE_BRANCH]; bv_decide
     simp [Rv32i.Instr.encode, detectFirstInstr, h]

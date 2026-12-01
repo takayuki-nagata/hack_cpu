@@ -321,6 +321,28 @@ def runMachine (rom : UnifiedRom) : Nat → Machine → Machine
   | 0, m => m
   | n + 1, m => runMachine rom n (stepMachine rom m)
 
+/-- Execute a sequence of cycles of `Unified.Machine` with per-cycle external interrupt inputs
+    `(timerIrq, extIrq, swIrq)`. -/
+def runMachineWithIrqs (rom : UnifiedRom) : List (Bool × Bool × Bool) → Machine → Machine
+  | [], m => m
+  | (t, e, sw) :: rest, m => runMachineWithIrqs rom rest (stepMachine rom m t e sw)
+
+theorem runMachineWithIrqs_append (rom : UnifiedRom) (xs ys : List (Bool × Bool × Bool)) (m : Machine) :
+    runMachineWithIrqs rom (xs ++ ys) m = runMachineWithIrqs rom ys (runMachineWithIrqs rom xs m) := by
+  induction xs generalizing m with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨t, e, sw⟩
+    exact ih (stepMachine rom m t e sw)
+
+theorem runMachine_eq_runMachineWithIrqs_none (rom : UnifiedRom) (n : Nat) (m : Machine) :
+    runMachine rom n m = runMachineWithIrqs rom (List.replicate n (false, false, false)) m := by
+  induction n generalizing m with
+  | zero => rfl
+  | succ k ih =>
+    simp only [runMachine, List.replicate_succ, runMachineWithIrqs]
+    exact ih (stepMachine rom m)
+
 theorem runMachine_add (rom : UnifiedRom) (k n : Nat) (m : Machine) :
     runMachine rom (k + n) m = runMachine rom n (runMachine rom k m) := by
   induction k generalizing m with

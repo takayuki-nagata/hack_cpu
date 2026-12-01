@@ -55,7 +55,7 @@ def FUNCT3_SB  : BitVec 3 := 0b000#3
 def FUNCT3_SH  : BitVec 3 := 0b001#3
 def FUNCT3_SW  : BitVec 3 := 0b010#3
 
-/-! ### Algebraic RV32I + Zicsr + Machine-Mode Instruction AST (All 46 Instructions) -/
+/-! ### Algebraic RV32I + Zicsr + Machine-Mode Instruction AST (All 47 Instructions) -/
 
 /-- The 10 register-register R-type integer operations (`OPCODE_R_TYPE`). -/
 inductive RegAluOp where
@@ -221,15 +221,17 @@ def encCsr (csr : BitVec 12) (rs1OrUimm : BitVec 5) (funct3 : BitVec 3) (rd : Bi
 def encFence (fm : BitVec 4 := 0#4) (pred succ : BitVec 4 := 0xF#4) : BitVec 32 :=
   (fm ++ pred ++ succ) ++ 0#5 ++ 0b000#3 ++ 0#5 ++ OPCODE_FENCE
 
-/-- Complete algebraic AST of all 46 RV32I + Zicsr + Machine-Mode instructions. -/
+/-- Complete algebraic AST of all 47 RV32I + Zicsr + Machine-Mode instructions.
+    Note: `jal` takes 20-bit halfword offset `imm20` (`offset[20:1]`) and `branch` takes
+    12-bit halfword offset `imm12` (`offset[12:1]`) so that `Instr.encode` is strictly injective. -/
 inductive Instr where
   | regAlu (op : RegAluOp) (rd rs1 rs2 : BitVec 5)
   | immAlu (op : ImmAluOp) (rd rs1 : BitVec 5)
   | lui    (rd : BitVec 5) (imm20 : BitVec 20)
   | auipc  (rd : BitVec 5) (imm20 : BitVec 20)
-  | jal    (rd : BitVec 5) (imm21 : BitVec 21)
+  | jal    (rd : BitVec 5) (imm20 : BitVec 20)
   | jalr   (rd rs1 : BitVec 5) (imm12 : BitVec 12)
-  | branch (cond : BranchCond) (rs1 rs2 : BitVec 5) (imm13 : BitVec 13)
+  | branch (cond : BranchCond) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12)
   | load   (width : LoadWidth) (rd rs1 : BitVec 5) (imm12 : BitVec 12)
   | store  (width : StoreWidth) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12)
   | fence  (fm pred succ : BitVec 4)
@@ -244,9 +246,9 @@ def Instr.encode : Instr → BitVec 32
   | .immAlu op rd rs1         => encI op.toImm12 rs1 op.toFunct3 rd OPCODE_I_TYPE
   | .lui rd imm20             => encU imm20 rd OPCODE_LUI
   | .auipc rd imm20           => encU imm20 rd OPCODE_AUIPC
-  | .jal rd imm21             => encJ imm21 rd
+  | .jal rd imm20             => encJ (imm20 ++ 0#1) rd
   | .jalr rd rs1 imm12        => encI imm12 rs1 0b000#3 rd OPCODE_JALR
-  | .branch cond rs1 rs2 imm  => encB imm rs2 rs1 cond.toFunct3
+  | .branch cond rs1 rs2 imm  => encB (imm ++ 0#1) rs2 rs1 cond.toFunct3
   | .load width rd rs1 imm12  => encI imm12 rs1 width.toFunct3 rd OPCODE_LOAD
   | .store width rs1 rs2 imm  => encS imm rs2 rs1 width.toFunct3
   | .fence fm pred succ       => encFence fm pred succ
@@ -420,5 +422,254 @@ theorem decode_encCsr (csr : BitVec 12) (rs1OrUimm : BitVec 5) (f3 : BitVec 3) (
   simp only [rv32iDecode, encCsr, OPCODE_SYSTEM, OPCODE_JAL, OPCODE_LUI, OPCODE_AUIPC,
              OPCODE_BRANCH, OPCODE_STORE, OPCODE_I_TYPE, OPCODE_LOAD, OPCODE_JALR]
   bv_decide
+
+/-- `FENCE` field-level roundtrip theorem (`opcode = OPCODE_FENCE`, `csrAddr = fm ++ pred ++ succ`). -/
+theorem decode_encFence (fm pred succ : BitVec 4) :
+    let d := rv32iDecode (encFence fm pred succ)
+    d.opcode = OPCODE_FENCE ∧ d.rd = 0#5 ∧ d.funct3 = 0b000#3 ∧
+    d.rs1 = 0#5 ∧ d.csrAddr = fm ++ pred ++ succ ∧ d.imm = 0#32 := by
+  simp only [rv32iDecode, encFence, OPCODE_FENCE, OPCODE_I_TYPE, OPCODE_LOAD, OPCODE_JALR,
+             OPCODE_STORE, OPCODE_BRANCH, OPCODE_LUI, OPCODE_AUIPC, OPCODE_JAL, OPCODE_SYSTEM]
+  bv_decide
+
+/-- Algebraic decoder mapping a 32-bit machine word to its canonical RV32I+Zicsr+M-Trap `Instr` AST,
+    or `none` for reserved/unmapped encodings. -/
+def Instr.decode? (inst : BitVec 32) : Option Instr :=
+  let op     := inst.extractLsb' 0 7
+  let rd     := inst.extractLsb' 7 5
+  let funct3 := inst.extractLsb' 12 3
+  let rs1    := inst.extractLsb' 15 5
+  let rs2    := inst.extractLsb' 20 5
+  let funct7 := inst.extractLsb' 25 7
+  let imm12  := inst.extractLsb' 20 12
+  if op == OPCODE_R_TYPE then
+    if funct7 == 0b0000000#7 then
+      if funct3 == FUNCT3_ADD_SUB then some (.regAlu .add rd rs1 rs2)
+      else if funct3 == FUNCT3_SLL then some (.regAlu .sll rd rs1 rs2)
+      else if funct3 == FUNCT3_SLT then some (.regAlu .slt rd rs1 rs2)
+      else if funct3 == FUNCT3_SLTU then some (.regAlu .sltu rd rs1 rs2)
+      else if funct3 == FUNCT3_XOR then some (.regAlu .xor rd rs1 rs2)
+      else if funct3 == FUNCT3_SRL_SRA then some (.regAlu .srl rd rs1 rs2)
+      else if funct3 == FUNCT3_OR then some (.regAlu .or rd rs1 rs2)
+      else some (.regAlu .and rd rs1 rs2)
+    else if funct7 == 0b0100000#7 then
+      if funct3 == FUNCT3_ADD_SUB then some (.regAlu .sub rd rs1 rs2)
+      else if funct3 == FUNCT3_SRL_SRA then some (.regAlu .sra rd rs1 rs2)
+      else none
+    else none
+  else if op == OPCODE_I_TYPE then
+    if funct3 == FUNCT3_ADD_SUB then some (.immAlu (.addi imm12) rd rs1)
+    else if funct3 == FUNCT3_SLT then some (.immAlu (.slti imm12) rd rs1)
+    else if funct3 == FUNCT3_SLTU then some (.immAlu (.sltiu imm12) rd rs1)
+    else if funct3 == FUNCT3_XOR then some (.immAlu (.xori imm12) rd rs1)
+    else if funct3 == FUNCT3_OR then some (.immAlu (.ori imm12) rd rs1)
+    else if funct3 == FUNCT3_AND then some (.immAlu (.andi imm12) rd rs1)
+    else if funct3 == FUNCT3_SLL then
+      if funct7 == 0b0000000#7 then some (.immAlu (.slli rs2) rd rs1) else none
+    else
+      if funct7 == 0b0000000#7 then some (.immAlu (.srli rs2) rd rs1)
+      else if funct7 == 0b0100000#7 then some (.immAlu (.srai rs2) rd rs1)
+      else none
+  else if op == OPCODE_LUI then
+    some (.lui rd (inst.extractLsb' 12 20))
+  else if op == OPCODE_AUIPC then
+    some (.auipc rd (inst.extractLsb' 12 20))
+  else if op == OPCODE_JAL then
+    let j20 := inst.extractLsb' 31 1
+    let j19_12 := inst.extractLsb' 12 8
+    let j11 := inst.extractLsb' 20 1
+    let j10_1 := inst.extractLsb' 21 10
+    some (.jal rd (j20 ++ j19_12 ++ j11 ++ j10_1))
+  else if op == OPCODE_JALR then
+    if funct3 == 0b000#3 then some (.jalr rd rs1 imm12) else none
+  else if op == OPCODE_BRANCH then
+    let b12 := inst.extractLsb' 31 1
+    let b11 := inst.extractLsb' 7 1
+    let b10_5 := inst.extractLsb' 25 6
+    let b4_1 := inst.extractLsb' 8 4
+    let bImm12 := b12 ++ b11 ++ b10_5 ++ b4_1
+    if funct3 == FUNCT3_BEQ then some (.branch .beq rs1 rs2 bImm12)
+    else if funct3 == FUNCT3_BNE then some (.branch .bne rs1 rs2 bImm12)
+    else if funct3 == FUNCT3_BLT then some (.branch .blt rs1 rs2 bImm12)
+    else if funct3 == FUNCT3_BGE then some (.branch .bge rs1 rs2 bImm12)
+    else if funct3 == FUNCT3_BLTU then some (.branch .bltu rs1 rs2 bImm12)
+    else if funct3 == FUNCT3_BGEU then some (.branch .bgeu rs1 rs2 bImm12)
+    else none
+  else if op == OPCODE_LOAD then
+    if funct3 == FUNCT3_LB then some (.load .byte rd rs1 imm12)
+    else if funct3 == FUNCT3_LH then some (.load .half rd rs1 imm12)
+    else if funct3 == FUNCT3_LW then some (.load .word rd rs1 imm12)
+    else if funct3 == FUNCT3_LBU then some (.load .byteU rd rs1 imm12)
+    else if funct3 == FUNCT3_LHU then some (.load .halfU rd rs1 imm12)
+    else none
+  else if op == OPCODE_STORE then
+    let sImm12 := funct7 ++ rd
+    if funct3 == FUNCT3_SB then some (.store .byte rs1 rs2 sImm12)
+    else if funct3 == FUNCT3_SH then some (.store .half rs1 rs2 sImm12)
+    else if funct3 == FUNCT3_SW then some (.store .word rs1 rs2 sImm12)
+    else none
+  else if op == OPCODE_FENCE then
+    if rd == 0#5 && funct3 == 0b000#3 && rs1 == 0#5 then
+      some (.fence (inst.extractLsb' 28 4) (inst.extractLsb' 24 4) (inst.extractLsb' 20 4))
+    else none
+  else if op == OPCODE_SYSTEM then
+    if funct3 == FUNCT3_CSRRW then some (.csrReg .rw rd rs1 imm12)
+    else if funct3 == FUNCT3_CSRRS then some (.csrReg .rs rd rs1 imm12)
+    else if funct3 == FUNCT3_CSRRC then some (.csrReg .rc rd rs1 imm12)
+    else if funct3 == FUNCT3_CSRRWI then some (.csrImm .rw rd rs1 imm12)
+    else if funct3 == FUNCT3_CSRRSI then some (.csrImm .rs rd rs1 imm12)
+    else if funct3 == FUNCT3_CSRRCI then some (.csrImm .rc rd rs1 imm12)
+    else if funct3 == FUNCT3_PRIV && rd == 0#5 && rs1 == 0#5 then
+      if imm12 == 0x000#12 then some (.system .ecall)
+      else if imm12 == 0x001#12 then some (.system .ebreak)
+      else if imm12 == 0x302#12 then some (.system .mret)
+      else none
+    else none
+  else none
+
+private theorem extract_encR (f7 : BitVec 7) (rs2 rs1 : BitVec 5) (f3 : BitVec 3) (rd : BitVec 5) :
+    (encR f7 rs2 rs1 f3 rd).extractLsb' 0 7 = OPCODE_R_TYPE ∧
+    (encR f7 rs2 rs1 f3 rd).extractLsb' 7 5 = rd ∧
+    (encR f7 rs2 rs1 f3 rd).extractLsb' 12 3 = f3 ∧
+    (encR f7 rs2 rs1 f3 rd).extractLsb' 15 5 = rs1 ∧
+    (encR f7 rs2 rs1 f3 rd).extractLsb' 20 5 = rs2 ∧
+    (encR f7 rs2 rs1 f3 rd).extractLsb' 25 7 = f7 := by
+  simp only [encR, OPCODE_R_TYPE]; bv_decide
+
+private theorem extract_encI (imm12 : BitVec 12) (rs1 : BitVec 5) (f3 : BitVec 3) (rd : BitVec 5) (op : BitVec 7) :
+    (encI imm12 rs1 f3 rd op).extractLsb' 0 7 = op ∧
+    (encI imm12 rs1 f3 rd op).extractLsb' 7 5 = rd ∧
+    (encI imm12 rs1 f3 rd op).extractLsb' 12 3 = f3 ∧
+    (encI imm12 rs1 f3 rd op).extractLsb' 15 5 = rs1 ∧
+    (encI imm12 rs1 f3 rd op).extractLsb' 20 12 = imm12 ∧
+    (encI imm12 rs1 f3 rd op).extractLsb' 20 5 = imm12.extractLsb' 0 5 ∧
+    (encI imm12 rs1 f3 rd op).extractLsb' 25 7 = imm12.extractLsb' 5 7 := by
+  simp only [encI]; bv_decide
+
+private theorem extract_encU (imm20 : BitVec 20) (rd : BitVec 5) (op : BitVec 7) :
+    (encU imm20 rd op).extractLsb' 0 7 = op ∧
+    (encU imm20 rd op).extractLsb' 7 5 = rd ∧
+    (encU imm20 rd op).extractLsb' 12 20 = imm20 := by
+  simp only [encU]; bv_decide
+
+private theorem extract_encJ (imm20 : BitVec 20) (rd : BitVec 5) :
+    (encJ (imm20 ++ 0#1) rd).extractLsb' 0 7 = OPCODE_JAL ∧
+    (encJ (imm20 ++ 0#1) rd).extractLsb' 7 5 = rd ∧
+    ((encJ (imm20 ++ 0#1) rd).extractLsb' 31 1 ++
+     (encJ (imm20 ++ 0#1) rd).extractLsb' 12 8 ++
+     (encJ (imm20 ++ 0#1) rd).extractLsb' 20 1 ++
+     (encJ (imm20 ++ 0#1) rd).extractLsb' 21 10) = imm20 := by
+  simp only [encJ, OPCODE_JAL]; bv_decide
+
+private theorem extract_encB (imm12 : BitVec 12) (rs2 rs1 : BitVec 5) (f3 : BitVec 3) :
+    (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 0 7 = OPCODE_BRANCH ∧
+    (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 12 3 = f3 ∧
+    (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 15 5 = rs1 ∧
+    (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 20 5 = rs2 ∧
+    ((encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 31 1 ++
+     (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 7 1 ++
+     (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 25 6 ++
+     (encB (imm12 ++ 0#1) rs2 rs1 f3).extractLsb' 8 4) = imm12 := by
+  simp only [encB, OPCODE_BRANCH]; bv_decide
+
+private theorem extract_encS (imm12 : BitVec 12) (rs2 rs1 : BitVec 5) (f3 : BitVec 3) :
+    (encS imm12 rs2 rs1 f3).extractLsb' 0 7 = OPCODE_STORE ∧
+    (encS imm12 rs2 rs1 f3).extractLsb' 12 3 = f3 ∧
+    (encS imm12 rs2 rs1 f3).extractLsb' 15 5 = rs1 ∧
+    (encS imm12 rs2 rs1 f3).extractLsb' 20 5 = rs2 ∧
+    ((encS imm12 rs2 rs1 f3).extractLsb' 25 7 ++ (encS imm12 rs2 rs1 f3).extractLsb' 7 5) = imm12 := by
+  simp only [encS, OPCODE_STORE]; bv_decide
+
+private theorem extract_encFence (fm pred succ : BitVec 4) :
+    (encFence fm pred succ).extractLsb' 0 7 = OPCODE_FENCE ∧
+    (encFence fm pred succ).extractLsb' 7 5 = 0#5 ∧
+    (encFence fm pred succ).extractLsb' 12 3 = 0b000#3 ∧
+    (encFence fm pred succ).extractLsb' 15 5 = 0#5 ∧
+    (encFence fm pred succ).extractLsb' 28 4 = fm ∧
+    (encFence fm pred succ).extractLsb' 24 4 = pred ∧
+    (encFence fm pred succ).extractLsb' 20 4 = succ := by
+  simp only [encFence, OPCODE_FENCE]; bv_decide
+
+private theorem extract_encCsr (csr : BitVec 12) (rs1 : BitVec 5) (f3 : BitVec 3) (rd : BitVec 5) :
+    (encCsr csr rs1 f3 rd).extractLsb' 0 7 = OPCODE_SYSTEM ∧
+    (encCsr csr rs1 f3 rd).extractLsb' 7 5 = rd ∧
+    (encCsr csr rs1 f3 rd).extractLsb' 12 3 = f3 ∧
+    (encCsr csr rs1 f3 rd).extractLsb' 15 5 = rs1 ∧
+    (encCsr csr rs1 f3 rd).extractLsb' 20 12 = csr := by
+  simp only [encCsr, OPCODE_SYSTEM]; bv_decide
+
+private theorem extract_shift_imm (f7 : BitVec 7) (sh : BitVec 5) :
+    (f7 ++ sh).extractLsb' 0 5 = sh ∧ (f7 ++ sh).extractLsb' 5 7 = f7 := by
+  bv_decide
+
+/-- **Complete RV32I + Zicsr + M-Trap AST Roundtrip Theorem**:
+    Decoding any encoded `Instr` recovers the exact algebraic AST across all 47 instructions. -/
+theorem Instr.decode?_encode (i : Instr) : Instr.decode? i.encode = some i := by
+  cases i with
+  | regAlu op rd rs1 rs2 =>
+    have ⟨h0, h1, h2, h3, h4, h5⟩ := extract_encR op.toFunct7 rs2 rs1 op.toFunct3 rd
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4, h5]
+    cases op <;> rfl
+  | immAlu op rd rs1 =>
+    have ⟨h0, h1, h2, h3, h4, h5, h6⟩ := extract_encI op.toImm12 rs1 op.toFunct3 rd OPCODE_I_TYPE
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4, h5, h6]
+    cases op with
+    | addi _ | slti _ | sltiu _ | xori _ | ori _ | andi _ => rfl
+    | slli sh =>
+      have ⟨hs1, hs2⟩ := extract_shift_imm 0b0000000#7 sh
+      simp only [ImmAluOp.toFunct3, ImmAluOp.toImm12, hs1, hs2]; rfl
+    | srli sh =>
+      have ⟨hs1, hs2⟩ := extract_shift_imm 0b0000000#7 sh
+      simp only [ImmAluOp.toFunct3, ImmAluOp.toImm12, hs1, hs2]; rfl
+    | srai sh =>
+      have ⟨hs1, hs2⟩ := extract_shift_imm 0b0100000#7 sh
+      simp only [ImmAluOp.toFunct3, ImmAluOp.toImm12, hs1, hs2]; rfl
+  | lui rd imm20 =>
+    have ⟨h0, h1, h2⟩ := extract_encU imm20 rd OPCODE_LUI
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2]; rfl
+  | auipc rd imm20 =>
+    have ⟨h0, h1, h2⟩ := extract_encU imm20 rd OPCODE_AUIPC
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2]; rfl
+  | jal rd imm20 =>
+    have ⟨h0, h1, h2⟩ := extract_encJ imm20 rd
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2]; rfl
+  | jalr rd rs1 imm12 =>
+    have ⟨h0, h1, h2, h3, h4, _, _⟩ := extract_encI imm12 rs1 0b000#3 rd OPCODE_JALR
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]; rfl
+  | branch cond rs1 rs2 imm12 =>
+    have ⟨h0, h1, h2, h3, h4⟩ := extract_encB imm12 rs2 rs1 cond.toFunct3
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]
+    cases cond <;> rfl
+  | load width rd rs1 imm12 =>
+    have ⟨h0, h1, h2, h3, h4, _, _⟩ := extract_encI imm12 rs1 width.toFunct3 rd OPCODE_LOAD
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]
+    cases width <;> rfl
+  | store width rs1 rs2 imm12 =>
+    have ⟨h0, h1, h2, h3, h4⟩ := extract_encS imm12 rs2 rs1 width.toFunct3
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]
+    cases width <;> rfl
+  | fence fm pred succ =>
+    have ⟨h0, h1, h2, h3, h4, h5, h6⟩ := extract_encFence fm pred succ
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4, h5, h6]; rfl
+  | csrReg op rd rs1 csr =>
+    have ⟨h0, h1, h2, h3, h4⟩ := extract_encCsr csr rs1 (op.toFunct3 false) rd
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]
+    cases op <;> rfl
+  | csrImm op rd uimm csr =>
+    have ⟨h0, h1, h2, h3, h4⟩ := extract_encCsr csr uimm (op.toFunct3 true) rd
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]
+    cases op <;> rfl
+  | system op =>
+    have ⟨h0, h1, h2, h3, h4⟩ := extract_encCsr op.toCsrField 0#5 FUNCT3_PRIV 0#5
+    simp only [Instr.encode, Instr.decode?, h0, h1, h2, h3, h4]
+    cases op <;> rfl
+
+/-- `Instr.encode` is strictly injective across all 47 RV32I + Zicsr + M-Trap instructions. -/
+theorem Instr.encode_injective {i1 i2 : Instr} (h : i1.encode = i2.encode) : i1 = i2 := by
+  have h1 := Instr.decode?_encode i1
+  have h2 := Instr.decode?_encode i2
+  rw [h] at h1
+  rw [h1] at h2
+  exact Option.some.inj h2
 
 end HackCpuFormal.Rv32i
