@@ -229,9 +229,22 @@ structure Machine where
 def updateRam (ram : Ram) (addr : BitVec 15) (val : BitVec 16) : Ram :=
   fun a => if a == addr then val else ram a
 
-/-- Read the ROM instruction at `pc`, defaulting to `0#16` (`@0`) if out of bounds. -/
+/-- Read the ROM instruction at `pc`, defaulting to `0#16` (`@0`) if out of bounds.
+    Note (F-08): The standalone hardware `pc` pin is 15-bit (`pcReg.truncate 15`, addressing
+    32K words `0x0000..0x7FFF`). Whole-machine equivalence between `Hack.Machine` and physical
+    32K ROM hardware therefore assumes `rom.length ≤ 32768` and `pcReg.toNat < 32768`
+    (no execution past `0x7FFF`). -/
 def fetchRom (rom : Rom) (pc : BitVec 16) : BitVec 16 :=
   rom[pc.toNat]?.getD 0#16
+
+/-- Hardware-compatible ROM bound predicate: ROM fits in 32K words (`≤ 2^15`). -/
+def RomFits15Bit (rom : Rom) : Prop := rom.length ≤ 32768
+
+/-- When `pcReg` has not wrapped past `0x7FFF`, 16-bit `pcReg` and 15-bit hardware `pc` pin agree. -/
+theorem fetchRom_eq_pin_when_in_15bit (rom : Rom) (pc : BitVec 16) (h : pc.msb = false) :
+    fetchRom rom pc = fetchRom rom ((pc.truncate 15).zeroExtend 16) := by
+  have heq : (pc.truncate 15).zeroExtend 16 = pc := by bv_decide
+  rw [heq]
 
 /-- Execute a single Hack machine cycle against a ROM image and functional RAM. -/
 def stepMachine (rom : Rom) (m : Machine) : Machine :=

@@ -163,7 +163,7 @@ begin
     is_ebreak <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"001") else '0';
     is_mret   <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"302") else '0';
 
-    csr_op    <= funct3 when opcode = OPCODE_SYSTEM else "000";
+    csr_op    <= funct3 when (opcode = OPCODE_SYSTEM and funct3 /= "100") else "000";
     csr_wdata <= uimm when (funct3 = FUNCT3_CSRRWI or funct3 = FUNCT3_CSRRSI or funct3 = FUNCT3_CSRRCI) else rs1_data;
 
     trap_entry <= irq_pending or is_ecall or is_ebreak;
@@ -359,7 +359,7 @@ begin
     end process;
 
     -- Register Write Enable & Data Selection (including sub-word loads; suppressed on trap_entry)
-    process(opcode, funct3, alu_result, data_in, pc_reg, csr_rdata, trap_entry)
+    process(opcode, funct3, funct7, alu_result, data_in, pc_reg, csr_rdata, trap_entry)
         variable byte_sel : integer range 0 to 3;
         variable load_val : std_logic_vector(31 downto 0);
     begin
@@ -400,7 +400,16 @@ begin
             reg_wr_data <= (others => '0');
         else
             case opcode is
-                when OPCODE_R_TYPE | OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
+                when OPCODE_R_TYPE =>
+                    if funct7 = "0000000" or
+                       (funct7 = "0100000" and (funct3 = FUNCT3_ADD_SUB or funct3 = FUNCT3_SRL_SRA)) then
+                        reg_we      <= '1';
+                        reg_wr_data <= alu_result;
+                    else
+                        reg_we      <= '0';
+                        reg_wr_data <= (others => '0');
+                    end if;
+                when OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
                     reg_we      <= '1';
                     reg_wr_data <= alu_result;
                 when OPCODE_LOAD =>
@@ -410,7 +419,7 @@ begin
                     reg_we      <= '1';
                     reg_wr_data <= std_logic_vector(unsigned(pc_reg) + 4);
                 when OPCODE_SYSTEM =>
-                    if funct3 /= "000" then
+                    if funct3 /= "000" and funct3 /= "100" then
                         reg_we      <= '1';
                         reg_wr_data <= csr_rdata;
                     else

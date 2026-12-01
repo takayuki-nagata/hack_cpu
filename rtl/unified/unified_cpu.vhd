@@ -298,7 +298,7 @@ begin
     is_ebreak <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_csr_addr = x"001") else '0';
     is_mret   <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_csr_addr = x"302") else '0';
 
-    csr_op    <= rv_funct3 when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM) else "000";
+    csr_op    <= rv_funct3 when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 /= "100") else "000";
     csr_wdata <= rv_uimm when (rv_funct3 = FUNCT3_CSRRWI or rv_funct3 = FUNCT3_CSRRSI or rv_funct3 = FUNCT3_CSRRCI) else rf_rs1_data;
 
     trap_entry <= irq_pending or is_ecall or is_ebreak when is_riscv_mode = '1' else '0';
@@ -491,7 +491,16 @@ begin
                 rf_wr_data  <= (others => '0');
             else
                 case rv_opcode is
-                    when OPCODE_R_TYPE | OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
+                    when OPCODE_R_TYPE =>
+                        if rv_funct7 = "0000000" or
+                           (rv_funct7 = "0100000" and (rv_funct3 = FUNCT3_ADD_SUB or rv_funct3 = FUNCT3_SRL_SRA)) then
+                            rf_we       <= '1';
+                            rf_wr_data  <= alu_result;
+                        else
+                            rf_we       <= '0';
+                            rf_wr_data  <= (others => '0');
+                        end if;
+                    when OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
                         rf_we       <= '1';
                         rf_wr_data  <= alu_result;
                     when OPCODE_LOAD =>
@@ -501,7 +510,7 @@ begin
                         rf_we       <= '1';
                         rf_wr_data  <= std_logic_vector(unsigned(pc_reg) + 4);
                     when OPCODE_SYSTEM =>
-                        if rv_funct3 /= FUNCT3_PRIV then
+                        if rv_funct3 /= FUNCT3_PRIV and rv_funct3 /= "100" then
                             rf_we       <= '1';
                             rf_wr_data  <= csr_rdata;
                         else

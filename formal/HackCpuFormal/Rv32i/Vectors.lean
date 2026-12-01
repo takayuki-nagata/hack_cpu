@@ -223,6 +223,11 @@ def genCpuTrace : List String := Id.run do
   for (f7, f3) in rSpecs do
     inputs := push false (encR f7 2#5 1#5 f3 11#5) 0#32 false false false inputs
     inputs := observe 11#5 inputs
+  -- Non-RV32I funct7 (e.g. M-extension MUL funct7=0000001) and reserved SYSTEM funct3=100 must NOT write rd
+  inputs := push false (encR 0b0000001#7 2#5 1#5 FUNCT3_ADD_SUB 11#5) 0#32 false false false inputs
+  inputs := observe 11#5 inputs
+  inputs := push false (encCsr CSR_MSCRATCH 1#5 0b100#3 11#5) 0#32 false false false inputs
+  inputs := observe 11#5 inputs
 
   -- 5. Sub-word Loads (LB, LBU, LH, LHU, LW) and Sub-word Stores (SB, SH, SW) across byte offsets 0..3
   -- Include both positive and negative byte-0 values to verify sign extension on LB at offset 0.

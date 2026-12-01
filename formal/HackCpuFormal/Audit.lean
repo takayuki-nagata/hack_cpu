@@ -51,6 +51,8 @@ private def readmeIdentifiers : List Name := [
   `HackCpuFormal.Hack.alu_comp_correct,
   `HackCpuFormal.Hack.alu_flags_trichotomy,
   `HackCpuFormal.Hack.Instr.decode?_encode,
+  `HackCpuFormal.Hack.RomFits15Bit,
+  `HackCpuFormal.Hack.fetchRom_eq_pin_when_in_15bit,
   `HackCpuFormal.Rv32i.rv32iAlu_unused_zero,
   `HackCpuFormal.Rv32i.evalBranch_spec,
   `HackCpuFormal.Rv32i.store_load_roundtrip_sb,
@@ -79,6 +81,9 @@ private def readmeIdentifiers : List Name := [
   `HackCpuFormal.Unified.hack_crt0_16384_boots_hack,
   `HackCpuFormal.Unified.modeDet_multi_step_persistence,
   `HackCpuFormal.Unified.unified_hack_mode_isolation,
+  `HackCpuFormal.Unified.hackWordToByteAddr,
+  `HackCpuFormal.Unified.projectHackRamFromUnifiedMem,
+  `HackCpuFormal.Unified.projectHackRam_write_eq,
   `HackCpuFormal.Unified.unified_reset_state_erasure
 ]
 

@@ -67,9 +67,10 @@ Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File
 - `hack_translator.vhd`: Translates Hack A-instructions and all 18 Hack C-instruction computation variants into 32-bit RISC-V micro-ops (`HackMicroOp`), mapping Hack $A \to x1$ and $D \to x2$.
 - `unified_cpu.vhd`: Top-level dual-ISA CPU core executing both Hack and RISC-V machine code on a single unified datapath.
 
-#### Unified Hack-Mode Addressing & Boot-Entry Contract
-- **Byte-Addressed Program Counter (`rv.pc = 2 * hack_pc`)**: In `.hack` mode, the 32-bit byte-addressed `pc` maintains 2-byte alignment (`pc[0] = 0`). Sequential instructions advance `pc` by `+2`, and taken Hack jumps (`JGT`, `JEQ`, `JGE`, `JLT`, `JNE`, `JLE`, `JMP`) load `((A[15:0]).zeroExtend 32) <<< 1` (`2 * A`), so the 15-bit Hack word address is always `(pc >>> 1)[14:0]`.
-- **16-Bit Memory Write Strobe**: Hack memory writes (`writeM = true`) assert `mem_wstrb = "0011"` (lower 16-bit halfword at `addressM = A[14:0]`), while read cycles deassert `mem_wstrb = "0000"`.
+#### Unified Hack-Mode Addressing, Memory Mapping & Boot-Entry Contract
+- **Byte-Addressed Program Counter (`rv.pc = 2 * hack_pc`)**: In `.hack` mode, the 32-bit byte-addressed `pc` maintains 2-byte alignment (`pc[0] = 0`). Sequential instructions advance `pc` by `+2`, and taken Hack jumps (`JGT`, `JEQ`, `JGE`, `JLT`, `JNE`, `JLE`, `JMP`) load `((A[15:0]).zeroExtend 32) <<< 1` (`2 * A`), so the 15-bit Hack word address is always `(pc >>> 1)[14:0]`. In standalone `Hack.Machine`, `fetchRom` indexes 16-bit `pcReg` while the external hardware ROM pin `pc` is 15-bit (`pcReg[14:0]`), so whole-machine hardware equivalence assumes `rom.length ≤ 32768` and `pcReg.toNat < 32768` (`RomFits15Bit`, `fetchRom_eq_pin_when_in_15bit`).
+- **16-Bit Memory Write Strobe & Unified Bus Mapping**: In `.hack` mode, `unified_cpu` emits the 15-bit word address in `data_addr[14:0]` (upper bits sign-extended from `A`) with `mem_wstrb = "0011"` on writes (`writeM = true`) and `"0000"` on reads. When attaching a single unified 32-bit byte-addressed RAM externally, a Hack word address `a15` maps to byte address `a15 << 1` (`hackWordToByteAddr`, `projectHackRamFromUnifiedMem`, `projectHackRam_write_eq`).
+- **Reserved Hack `comp` Codes**: The Hack bisimulation theorems (`unified_hack_step_bisim`, `unified_runs_hack_rom_identically`) are scoped to the 18 standard Nand2Tetris `Comp` encodings (`IsValidRom`). For non-standard/reserved 6-bit `comp` encodings, `hack_translator.vhd` and `Unified.translateHack` deterministically fall back to `D + Y` (`ALU_ADD`), which differs from standalone `Hack.alu` (direct 6-bit control-bit evaluation).
 - **Boot-Entry Contract (`isHackEntryWord`)**: Any 16-bit Hack entry word at `PC = 0` whose low 7 bits do not collide with the 10 executable 32-bit RISC-V base opcodes (`isHackEntryWord w16 = true`) deterministically boots into `.hack` mode. Quantitatively, **2,560 out of 32,768 Hack A-instructions** (e.g., `@19`) and **2,736 valid Hack instructions overall** collide with RV32I opcodes and boot into `.rv32i` mode; standard entry words such as `@16384` (`0x4000`, the `m2h` `crt0` stack-init instruction), `@256` (`0x0100`), `@15` (`0x000F`), `@0`, and `0;JMP` (`0xEA87`) satisfy `isHackEntryWord`.
 
 ### 2. Standalone 16-Bit Hack CPU Core (`rtl/hack/`)
@@ -134,12 +135,18 @@ The proven Lean 4 models compile to a native binary (`./formal/.lake/build/bin/g
 | **Unified** | `build_formal/auto_mode_detector.vec` | `testbench/formal/auto_mode_detector_diff_tb.vhd` | `rtl/unified/auto_mode_detector.vhd` |
 | **Unified** | `build_formal/unified_cpu.vec` | `testbench/formal/unified_cpu_diff_tb.vhd` | `rtl/unified/unified_cpu.vhd` |
 
-### 4. Explicit Non-Goals (Out of Scope for Lean 4)
+### 4. Explicit Non-Goals & Intentional Architectural Simplifications
 The Lean 4 formal model intentionally abstracts away physical hardware implementation aspects that belong to RTL simulation, static timing analysis (STA), and gate-level equivalence checking:
 - Physical clock tree timing, setup/hold slack, and maximum clock frequency ($f_{\max}$).
 - Sub-cycle delta-cycle glitches, combinational hazards, or multi-stage pipeline timing hazards.
 - Four-state/nine-state IEEE `std_logic` metavalue (`'U'`, `'X'`, `'Z'`, `'W'`) propagation during power-on or asynchronous reset.
 - Post-synthesis and post-place-and-route gate-level netlist equivalence.
+
+In addition, the RV32I + Zicsr Machine-Mode core makes the following **intentional ISA simplifications** (shared identically by Lean 4 and VHDL RTL):
+- **No synchronous exception traps for illegal instructions or misaligned accesses**: Unknown opcodes, non-RV32I `funct7` values (e.g. `MUL`), and reserved `SYSTEM funct3 = 100` suppress register/CSR writes and advance `PC` by `+4` as NOPs rather than raising an illegal-instruction exception (`mcause = 2`). Unmapped CSR reads return `0` without trapping.
+- **No misaligned load/store/branch exceptions**: Sub-word loads/stores operate within the addressed 32-bit word (`SW` asserts `wstrb = 1111` on `wordIndex addr`); misaligned branch/jump targets do not raise instruction-address-misaligned exceptions (`mcause = 0`).
+- **Simplified CSR WARL fields**: `mepc[1:0]` is hardwired to `00` (`IALIGN = 32` per Privileged Spec §3.1.14), while `mtvec` (no vectored `MODE` masking) and `mstatus` (e.g., `MPP` / reserved bits) store all written bits directly without full WARL bit-masking.
+- **Standalone vs. Unified Hack reset semantics**: Standalone `rtl/hack/cpu.vhd` follows Nand2Tetris semantics (resetting only `PC` while preserving `A`/`D` and not gating `writeM`), whereas `rtl/unified/unified_cpu.vhd` erases all registers, CSRs, and the mode latch on reset and suppresses `memWrite` (`unified_reset_state_erasure`).
 
 ---
 

@@ -400,9 +400,19 @@ def evalComb (s : Rv32iState) (inp : Rv32iInput) : Rv32iOutput :=
     memWrite := wstrb != 0b0000#4
     memWstrb := wstrb }
 
+/-- Returns `true` iff `(funct3, funct7)` is a valid RV32I base R-type encoding
+    (`funct7 = 0000000`, or `funct7 = 0100000` for `SUB` / `SRA`). Rejects M-extension (`MUL`) etc. -/
+def isValidRTypeFunct7 (funct3 : BitVec 3) (funct7 : BitVec 7) : Bool :=
+  funct7 == 0b0000000#7 ||
+  (funct7 == 0b0100000#7 && (funct3 == FUNCT3_ADD_SUB || funct3 == FUNCT3_SRL_SRA))
+
+/-- Returns `true` iff `funct3` is a valid Zicsr read/write operation (excludes `000` PRIV and `100` reserved). -/
+def isValidCsrFunct3 (funct3 : BitVec 3) : Bool :=
+  funct3 != FUNCT3_PRIV && funct3 != 0b100#3
+
 /-- Single-cycle synchronous state transition per RV32I + Zicsr + Machine Trap ISA specification.
     When an asynchronous interrupt is pending (`irqPend = true`), the instruction at `s.pc` is
-    preempted before execution (`nextRegs = s.regs`, `mepc = s.pc`, `nextPc = mtvec`). -/
+    preempted before execution (`nextRegs = s.regs`, `mepc = s.pc &&& ~3`, `nextPc = mtvec`). -/
 def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
   if inp.reset then
     {}
@@ -432,7 +442,8 @@ def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
       else
         0#32
 
-    let csrOp := if dec.opcode == OPCODE_SYSTEM then dec.funct3 else 0b000#3
+    let isCsrOp := dec.opcode == OPCODE_SYSTEM && isValidCsrFunct3 dec.funct3
+    let csrOp := if isCsrOp then dec.funct3 else 0b000#3
     let csrWdata :=
       if dec.funct3 == FUNCT3_CSRRWI || dec.funct3 == FUNCT3_CSRRSI || dec.funct3 == FUNCT3_CSRRCI
       then dec.uimm else rs1Data
@@ -442,14 +453,16 @@ def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
     let (regWe, regWrData) : Bool × BitVec 32 :=
       if trapEntry then
         (false, 0#32)
-      else if dec.opcode == OPCODE_R_TYPE || dec.opcode == OPCODE_I_TYPE ||
+      else if dec.opcode == OPCODE_R_TYPE then
+        if isValidRTypeFunct7 dec.funct3 dec.funct7 then (true, aluOut.result) else (false, 0#32)
+      else if dec.opcode == OPCODE_I_TYPE ||
               dec.opcode == OPCODE_LUI || dec.opcode == OPCODE_AUIPC then
         (true, aluOut.result)
       else if dec.opcode == OPCODE_LOAD then
         (true, loadVal)
       else if dec.opcode == OPCODE_JAL || dec.opcode == OPCODE_JALR then
         (true, s.pc + 4#32)
-      else if dec.opcode == OPCODE_SYSTEM && dec.funct3 != FUNCT3_PRIV then
+      else if isCsrOp then
         (true, csrRdata)
       else
         (false, 0#32)
@@ -539,7 +552,7 @@ theorem step_csrrw_atomic_swap_mscratch (s : Rv32iState) (rd : BitVec 5)
   rcases hdec with ⟨hop, hcsr, hrs1, hf3, hrd_dec, _⟩
   simp only [Instr.encode, CsrRmwOp.toFunct3, step, evalBranch,
              hnoirq, hop, hcsr, hrs1, hf3, hrd_dec]
-  simp [stepCsrs, writeCsr, readCsr, hrd,
+  simp [stepCsrs, writeCsr, readCsr, isValidCsrFunct3, hrd,
         OPCODE_SYSTEM, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC,
         OPCODE_LOAD, OPCODE_JAL, OPCODE_JALR, OPCODE_BRANCH,
         FUNCT3_CSRRW, FUNCT3_PRIV, FUNCT3_CSRRWI, FUNCT3_CSRRSI, FUNCT3_CSRRCI,

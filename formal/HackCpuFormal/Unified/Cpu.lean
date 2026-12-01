@@ -245,6 +245,35 @@ def embedHackRom (rom : Hack.Rom) : UnifiedRom :=
 def embedRv32iRom (rom : Rv32i.Rom) : UnifiedRom :=
   fun pc => rom (Rv32i.wordIndex pc)
 
+/-- Unified Data-Bus Mapping Convention (F-13):
+    A 15-bit Hack word address `a15` maps to byte address `a15 << 1` on a shared 32-bit
+    little-endian byte-addressed RAM (`Rv32i.Mem`), occupying either the lower halfword
+    (even `a15`) or upper halfword (odd `a15`) of word `a15[14:1]`.
+    `Unified.Machine` keeps `rvMem` and `hackRam` as separate fields for downstream
+    compatibility (`hack_tools`); the helpers below formalize the exact projection from a
+    unified byte-addressed `Rv32i.Mem` into `Hack.Ram`. -/
+def hackWordToByteAddr (a15 : BitVec 15) : BitVec 32 :=
+  (a15.zeroExtend 32) <<< 1
+
+def projectHackRamFromUnifiedMem (mem : Rv32i.Mem) : Hack.Ram :=
+  fun a15 =>
+    let byteAddr := hackWordToByteAddr a15
+    let word := mem (Rv32i.wordIndex byteAddr)
+    if byteAddr.getLsbD 1 then word.extractLsb' 16 16 else word.extractLsb' 0 16
+
+def writeHackWordToUnifiedMem (mem : Rv32i.Mem) (a15 : BitVec 15) (val : BitVec 16) : Rv32i.Mem :=
+  let byteAddr := hackWordToByteAddr a15
+  let wstrb : BitVec 4 := if byteAddr.getLsbD 1 then 0b1100#4 else 0b0011#4
+  let steered : BitVec 32 := if byteAddr.getLsbD 1 then val ++ 0#16 else 0#16 ++ val
+  Rv32i.updateMemStrobed mem byteAddr steered wstrb
+
+/-- Updating a 16-bit Hack word in a unified 32-bit byte-strobed RAM commutes with `projectHackRamFromUnifiedMem`. -/
+theorem projectHackRam_write_eq (mem : Rv32i.Mem) (a15 : BitVec 15) (val : BitVec 16) :
+    projectHackRamFromUnifiedMem (writeHackWordToUnifiedMem mem a15 val) a15 = val := by
+  simp only [projectHackRamFromUnifiedMem, writeHackWordToUnifiedMem,
+             Rv32i.updateMemStrobed, Rv32i.applyByteStrobe]
+  cases (hackWordToByteAddr a15).getLsbD 1 <;> simp <;> bv_decide
+
 /-- Closed Unified machine state combining `UnifiedState` with both a 32-bit byte-strobed
     RV32I memory map and a 16-bit Hack RAM view.
     In `.rv32i` mode, memory reads/writes access `rvMem (wordIndex addr)` via 4-bit `memWstrb`;
