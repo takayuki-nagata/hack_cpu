@@ -1,6 +1,7 @@
 name = "HackCpuFormal"
 version = "0.1.0"
-defaultTargets = ["HackCpuFormal", "gen-vectors"]
+defaultTargets = ["HackCpuFormal", "HackCpuFormal.Audit", "gen-vectors"]
+moreLeanArgs = ["-DwarningAsError=true"]
 
 [[lean_lib]]
 name = "HackCpuFormal"
