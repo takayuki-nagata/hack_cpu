@@ -158,10 +158,10 @@ begin
         end if;
     end process;
 
-    -- System instruction decoding (bits [31:20] = csr_addr)
-    is_ecall  <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"000") else '0';
-    is_ebreak <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"001") else '0';
-    is_mret   <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and csr_addr = x"302") else '0';
+    -- System instruction decoding (bits [31:20] = csr_addr, requires rd = x0, rs1 = x0)
+    is_ecall  <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and rd = "00000" and rs1 = "00000" and csr_addr = x"000") else '0';
+    is_ebreak <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and rd = "00000" and rs1 = "00000" and csr_addr = x"001") else '0';
+    is_mret   <= '1' when (opcode = OPCODE_SYSTEM and funct3 = "000" and rd = "00000" and rs1 = "00000" and csr_addr = x"302") else '0';
 
     csr_op    <= funct3 when (opcode = OPCODE_SYSTEM and funct3 /= "100") else "000";
     csr_wdata <= uimm when (funct3 = FUNCT3_CSRRWI or funct3 = FUNCT3_CSRRSI or funct3 = FUNCT3_CSRRCI) else rs1_data;
@@ -409,15 +409,38 @@ begin
                         reg_we      <= '0';
                         reg_wr_data <= (others => '0');
                     end if;
-                when OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
+                when OPCODE_I_TYPE =>
+                    if (funct3 = FUNCT3_SLL and funct7 /= "0000000") or
+                       (funct3 = FUNCT3_SRL_SRA and funct7 /= "0000000" and funct7 /= "0100000") then
+                        reg_we      <= '0';
+                        reg_wr_data <= (others => '0');
+                    else
+                        reg_we      <= '1';
+                        reg_wr_data <= alu_result;
+                    end if;
+                when OPCODE_LUI | OPCODE_AUIPC =>
                     reg_we      <= '1';
                     reg_wr_data <= alu_result;
                 when OPCODE_LOAD =>
-                    reg_we      <= '1';
-                    reg_wr_data <= load_val;
-                when OPCODE_JAL | OPCODE_JALR =>
+                    if funct3 = FUNCT3_LB or funct3 = FUNCT3_LH or funct3 = FUNCT3_LW or
+                       funct3 = FUNCT3_LBU or funct3 = FUNCT3_LHU then
+                        reg_we      <= '1';
+                        reg_wr_data <= load_val;
+                    else
+                        reg_we      <= '0';
+                        reg_wr_data <= (others => '0');
+                    end if;
+                when OPCODE_JAL =>
                     reg_we      <= '1';
                     reg_wr_data <= std_logic_vector(unsigned(pc_reg) + 4);
+                when OPCODE_JALR =>
+                    if funct3 = "000" then
+                        reg_we      <= '1';
+                        reg_wr_data <= std_logic_vector(unsigned(pc_reg) + 4);
+                    else
+                        reg_we      <= '0';
+                        reg_wr_data <= (others => '0');
+                    end if;
                 when OPCODE_SYSTEM =>
                     if funct3 /= "000" and funct3 /= "100" then
                         reg_we      <= '1';
@@ -465,7 +488,7 @@ begin
     mem_write <= '1' when mem_wstrb_int /= "0000" else '0';
 
     -- Next PC logic (with interrupts, traps, MRET, JAL, JALR, Branch)
-    process(pc_reg, opcode, branch_take, imm, rs1_data, alu_result, trap_entry, mtvec_out, is_mret, mepc_out)
+    process(pc_reg, opcode, funct3, branch_take, imm, rs1_data, alu_result, trap_entry, mtvec_out, is_mret, mepc_out)
     begin
         if trap_entry = '1' then
             next_pc <= mtvec_out;
@@ -473,7 +496,7 @@ begin
             next_pc <= mepc_out;
         elsif opcode = OPCODE_JAL then
             next_pc <= std_logic_vector(unsigned(pc_reg) + unsigned(imm));
-        elsif opcode = OPCODE_JALR then
+        elsif opcode = OPCODE_JALR and funct3 = "000" then
             next_pc <= std_logic_vector((unsigned(rs1_data) + unsigned(imm)) and x"FFFFFFFE");
         elsif branch_take = '1' then
             next_pc <= std_logic_vector(unsigned(pc_reg) + unsigned(imm));

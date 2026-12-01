@@ -293,10 +293,10 @@ begin
             mepc_out     => mepc_out
         );
 
-    -- System instruction decoding
-    is_ecall  <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_csr_addr = x"000") else '0';
-    is_ebreak <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_csr_addr = x"001") else '0';
-    is_mret   <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_csr_addr = x"302") else '0';
+    -- System instruction decoding (requires rd = x0, rs1 = x0)
+    is_ecall  <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_rd = "00000" and rv_rs1 = "00000" and rv_csr_addr = x"000") else '0';
+    is_ebreak <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_rd = "00000" and rv_rs1 = "00000" and rv_csr_addr = x"001") else '0';
+    is_mret   <= '1' when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 = FUNCT3_PRIV and rv_rd = "00000" and rv_rs1 = "00000" and rv_csr_addr = x"302") else '0';
 
     csr_op    <= rv_funct3 when (is_riscv_mode = '1' and rv_opcode = OPCODE_SYSTEM and rv_funct3 /= "100") else "000";
     csr_wdata <= rv_uimm when (rv_funct3 = FUNCT3_CSRRWI or rv_funct3 = FUNCT3_CSRRSI or rv_funct3 = FUNCT3_CSRRCI) else rf_rs1_data;
@@ -500,15 +500,38 @@ begin
                             rf_we       <= '0';
                             rf_wr_data  <= (others => '0');
                         end if;
-                    when OPCODE_I_TYPE | OPCODE_LUI | OPCODE_AUIPC =>
+                    when OPCODE_I_TYPE =>
+                        if (rv_funct3 = FUNCT3_SLL and rv_funct7 /= "0000000") or
+                           (rv_funct3 = FUNCT3_SRL_SRA and rv_funct7 /= "0000000" and rv_funct7 /= "0100000") then
+                            rf_we       <= '0';
+                            rf_wr_data  <= (others => '0');
+                        else
+                            rf_we       <= '1';
+                            rf_wr_data  <= alu_result;
+                        end if;
+                    when OPCODE_LUI | OPCODE_AUIPC =>
                         rf_we       <= '1';
                         rf_wr_data  <= alu_result;
                     when OPCODE_LOAD =>
-                        rf_we       <= '1';
-                        rf_wr_data  <= load_val;
-                    when OPCODE_JAL | OPCODE_JALR =>
+                        if rv_funct3 = FUNCT3_LB or rv_funct3 = FUNCT3_LH or rv_funct3 = FUNCT3_LW or
+                           rv_funct3 = FUNCT3_LBU or rv_funct3 = FUNCT3_LHU then
+                            rf_we       <= '1';
+                            rf_wr_data  <= load_val;
+                        else
+                            rf_we       <= '0';
+                            rf_wr_data  <= (others => '0');
+                        end if;
+                    when OPCODE_JAL =>
                         rf_we       <= '1';
                         rf_wr_data  <= std_logic_vector(unsigned(pc_reg) + 4);
+                    when OPCODE_JALR =>
+                        if rv_funct3 = "000" then
+                            rf_we       <= '1';
+                            rf_wr_data  <= std_logic_vector(unsigned(pc_reg) + 4);
+                        else
+                            rf_we       <= '0';
+                            rf_wr_data  <= (others => '0');
+                        end if;
                     when OPCODE_SYSTEM =>
                         if rv_funct3 /= FUNCT3_PRIV and rv_funct3 /= "100" then
                             rf_we       <= '1';
@@ -592,7 +615,7 @@ begin
     mem_write <= '1' when mem_wstrb_int /= "0000" else '0';
 
     -- Next PC Logic
-    process(pc_reg, is_riscv_mode, rv_opcode, rv_branch_take, rv_imm, rf_rs1_data, hack_jump_take, rf_rs2_data, trap_entry, mtvec_out, is_mret, mepc_out)
+    process(pc_reg, is_riscv_mode, rv_opcode, rv_funct3, rv_branch_take, rv_imm, rf_rs1_data, hack_jump_take, rf_rs2_data, trap_entry, mtvec_out, is_mret, mepc_out)
     begin
         if is_riscv_mode = '1' then
             if trap_entry = '1' then
@@ -601,7 +624,7 @@ begin
                 next_pc <= mepc_out;
             elsif rv_opcode = OPCODE_JAL then
                 next_pc <= std_logic_vector(unsigned(pc_reg) + unsigned(rv_imm));
-            elsif rv_opcode = OPCODE_JALR then
+            elsif rv_opcode = OPCODE_JALR and rv_funct3 = "000" then
                 next_pc <= std_logic_vector((unsigned(rf_rs1_data) + unsigned(rv_imm)) and x"FFFFFFFE");
             elsif rv_branch_take = '1' then
                 next_pc <= std_logic_vector(unsigned(pc_reg) + unsigned(rv_imm));

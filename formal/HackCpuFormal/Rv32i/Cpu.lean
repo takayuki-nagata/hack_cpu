@@ -398,13 +398,26 @@ def isValidRTypeFunct7 (funct3 : BitVec 3) (funct7 : BitVec 7) : Bool :=
   funct7 == 0b0000000#7 ||
   (funct7 == 0b0100000#7 && (funct3 == FUNCT3_ADD_SUB || funct3 == FUNCT3_SRL_SRA))
 
+/-- Returns `true` iff `(funct3, funct7)` is a valid RV32I I-type ALU encoding
+    (`SLLI` requires `funct7 = 0000000`; `SRLI`/`SRAI` require `0000000` or `0100000`). -/
+def isValidITypeFunct7 (funct3 : BitVec 3) (funct7 : BitVec 7) : Bool :=
+  if funct3 == FUNCT3_SLL then funct7 == 0b0000000#7
+  else if funct3 == FUNCT3_SRL_SRA then funct7 == 0b0000000#7 || funct7 == 0b0100000#7
+  else true
+
+/-- Returns `true` iff `funct3` is a valid RV32I load width (`LB`, `LH`, `LW`, `LBU`, `LHU`). -/
+def isValidLoadFunct3 (funct3 : BitVec 3) : Bool :=
+  funct3 == FUNCT3_LB || funct3 == FUNCT3_LH || funct3 == FUNCT3_LW ||
+  funct3 == FUNCT3_LBU || funct3 == FUNCT3_LHU
+
 /-- Returns `true` iff `funct3` is a valid Zicsr read/write operation (excludes `000` PRIV and `100` reserved). -/
 def isValidCsrFunct3 (funct3 : BitVec 3) : Bool :=
   funct3 != FUNCT3_PRIV && funct3 != 0b100#3
 
 /-- Single-cycle synchronous state transition per RV32I + Zicsr + Machine Trap ISA specification.
     When an asynchronous interrupt is pending (`irqPend = true`), the instruction at `s.pc` is
-    preempted before execution (`nextRegs = s.regs`, `mepc = s.pc &&& ~3`, `nextPc = mtvec`). -/
+    preempted before execution (`nextRegs = s.regs`, `mepc = s.pc &&& ~3`, `nextPc = mtvec`).
+    Any encoding with `Instr.decode? inp.instr = none` executes strictly as a NOP (`pc + 4`). -/
 def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
   if inp.reset then
     {}
@@ -416,8 +429,9 @@ def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
     let aluOut := rv32iAlu opA opB ctrl
     let branchTake := evalBranch dec aluOut.zero rs1Data rs2Data
 
-    -- System / Privileged instruction decoding per RISC-V ISA (bits [31:20] = csrAddr)
-    let isPriv   := dec.opcode == OPCODE_SYSTEM && dec.funct3 == FUNCT3_PRIV
+    -- System / Privileged instruction decoding per RISC-V ISA (requires rd = x0, rs1 = x0)
+    let isPriv   := dec.opcode == OPCODE_SYSTEM && dec.funct3 == FUNCT3_PRIV &&
+                    dec.rd == 0#5 && dec.rs1 == 0#5
     let isEcall  := isPriv && dec.csrAddr == 0x000#12
     let isEbreak := isPriv && dec.csrAddr == 0x001#12
     let isMret   := isPriv && dec.csrAddr == 0x302#12
@@ -441,18 +455,20 @@ def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
       then dec.uimm else rs1Data
     let csrRdata := readCsr s.csrs dec.csrAddr inp.timerIrq inp.extIrq inp.swIrq
 
+    let isJalrValid := dec.opcode == OPCODE_JALR && dec.funct3 == 0b000#3
     let loadVal := steerLoad dec.funct3 (aluOut.result.truncate 2) inp.dataIn
     let (regWe, regWrData) : Bool × BitVec 32 :=
       if trapEntry then
         (false, 0#32)
       else if dec.opcode == OPCODE_R_TYPE then
         if isValidRTypeFunct7 dec.funct3 dec.funct7 then (true, aluOut.result) else (false, 0#32)
-      else if dec.opcode == OPCODE_I_TYPE ||
-              dec.opcode == OPCODE_LUI || dec.opcode == OPCODE_AUIPC then
+      else if dec.opcode == OPCODE_I_TYPE then
+        if isValidITypeFunct7 dec.funct3 dec.funct7 then (true, aluOut.result) else (false, 0#32)
+      else if dec.opcode == OPCODE_LUI || dec.opcode == OPCODE_AUIPC then
         (true, aluOut.result)
       else if dec.opcode == OPCODE_LOAD then
-        (true, loadVal)
-      else if dec.opcode == OPCODE_JAL || dec.opcode == OPCODE_JALR then
+        if isValidLoadFunct3 dec.funct3 then (true, loadVal) else (false, 0#32)
+      else if dec.opcode == OPCODE_JAL || isJalrValid then
         (true, s.pc + 4#32)
       else if isCsrOp then
         (true, csrRdata)
@@ -467,7 +483,7 @@ def step (s : Rv32iState) (inp : Rv32iInput) : Rv32iState :=
       if trapEntry then s.csrs.mtvec
       else if isMret then s.csrs.mepc
       else if dec.opcode == OPCODE_JAL then s.pc + dec.imm
-      else if dec.opcode == OPCODE_JALR then (rs1Data + dec.imm) &&& 0xFFFFFFFE#32
+      else if isJalrValid then (rs1Data + dec.imm) &&& 0xFFFFFFFE#32
       else if branchTake then s.pc + dec.imm
       else s.pc + 4#32
 
@@ -713,7 +729,8 @@ theorem step_encode_addi (s : Rv32iState) (rd rs1 : BitVec 5) (imm12 : BitVec 12
   rcases hdec with ⟨hop, hrd, hf3, hrs1, himm, _, _⟩
   simp only [Instr.encode, ImmAluOp.toImm12, ImmAluOp.toFunct3,
              step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, himm]
-  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
+  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidITypeFunct7, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
+        FUNCT3_SLL, FUNCT3_SRL_SRA,
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
 /-- Per-instruction `step` specification for `ADD rd, rs1, rs2`. -/
@@ -763,8 +780,8 @@ theorem step_encode_ecall (s : Rv32iState) (dataIn : BitVec 32)
     s'.pc = s.csrs.mtvec ∧ s'.regs = s.regs ∧
     s'.csrs.mepc = (s.pc &&& 0xFFFFFFFC#32) ∧ s'.csrs.mcause = TrapCause.ecallM.toWord := by
   have hdec := decode_encCsr 0x000#12 0#5 FUNCT3_PRIV 0#5
-  rcases hdec with ⟨hop, hcsr, _, hf3, _, _⟩
-  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hf3]
+  rcases hdec with ⟨hop, hcsr, hrs1, hf3, hrd, _⟩
+  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hrs1, hf3, hrd]
   simp [stepCsrs, OPCODE_SYSTEM, FUNCT3_PRIV]
 
 /-- Per-instruction `step` specification for `MRET`. -/
@@ -775,14 +792,118 @@ theorem step_encode_mret (s : Rv32iState) (dataIn : BitVec 32)
     s'.pc = s.csrs.mepc ∧ s'.regs = s.regs ∧
     s'.csrs.mstatus.getLsbD 3 = s.csrs.mstatus.getLsbD 7 := by
   have hdec := decode_encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5
-  rcases hdec with ⟨hop, hcsr, hrs1, hf3, _, _⟩
-  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hrs1, hf3]
+  rcases hdec with ⟨hop, hcsr, hrs1, hf3, hrd, _⟩
+  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hrs1, hf3, hrd]
   have hmret := (mret_restores_mie s.csrs 0x302#12 0#32 0#3 0#32 s.pc 0#32 false false false).1
   simp only [OPCODE_SYSTEM, FUNCT3_PRIV, FUNCT3_CSRRWI, FUNCT3_CSRRSI, FUNCT3_CSRRCI,
              isValidCsrFunct3, OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC,
              OPCODE_LOAD, OPCODE_JAL, OPCODE_JALR, RegFile.read_zero]
   refine ⟨rfl, rfl, ?_⟩
   simpa using hmret
+
+/-- **Reserved / Unmapped Instruction Strict NOP Theorem (RE-02)**:
+    Any 32-bit word for which `Instr.decode? word = none` (unknown opcode, invalid `funct7`
+    for R-type or I-type shifts, invalid `LOAD`/`STORE`/`BRANCH`/`JALR` `funct3`, reserved
+    `SYSTEM funct3 = 100`, or `ECALL`/`EBREAK`/`MRET` with non-zero `rd`/`rs1`) suppresses
+    memory writes, register writes, CSR writes, and traps, advancing `pc` by `+4`. -/
+theorem step_invalid_instr_is_nop (s : Rv32iState) (inp : Rv32iInput)
+    (hres : inp.reset = false)
+    (hnoirq : isIrqPending s.csrs inp.timerIrq inp.extIrq inp.swIrq = false)
+    (hinv : Instr.decode? inp.instr = none) :
+    (evalComb s inp).memWrite = false ∧
+    step s inp = { s with pc := s.pc + 4#32 } := by
+  have hnone : (Instr.decode? inp.instr).isSome = false := by simp [hinv]
+  have hfields :
+      let dec := rv32iDecode inp.instr
+      (dec.opcode == OPCODE_STORE → dec.funct3 != FUNCT3_SB && dec.funct3 != FUNCT3_SH && dec.funct3 != FUNCT3_SW) ∧
+      (dec.opcode == OPCODE_R_TYPE → isValidRTypeFunct7 dec.funct3 dec.funct7 = false) ∧
+      (dec.opcode == OPCODE_I_TYPE → isValidITypeFunct7 dec.funct3 dec.funct7 = false) ∧
+      (dec.opcode == OPCODE_LUI) = false ∧
+      (dec.opcode == OPCODE_AUIPC) = false ∧
+      (dec.opcode == OPCODE_JAL) = false ∧
+      (dec.opcode == OPCODE_JALR → (dec.funct3 == 0b000#3) = false) ∧
+      (dec.opcode == OPCODE_LOAD → isValidLoadFunct3 dec.funct3 = false) ∧
+      (dec.opcode == OPCODE_BRANCH →
+        (dec.funct3 == FUNCT3_BEQ) = false ∧ (dec.funct3 == FUNCT3_BNE) = false ∧
+        (dec.funct3 == FUNCT3_BLT) = false ∧ (dec.funct3 == FUNCT3_BGE) = false ∧
+        (dec.funct3 == FUNCT3_BLTU) = false ∧ (dec.funct3 == FUNCT3_BGEU) = false) ∧
+      (dec.opcode == OPCODE_SYSTEM →
+        isValidCsrFunct3 dec.funct3 = false ∧
+        (dec.funct3 == FUNCT3_PRIV && dec.rd == 0#5 && dec.rs1 == 0#5 && dec.csrAddr == 0x000#12) = false ∧
+        (dec.funct3 == FUNCT3_PRIV && dec.rd == 0#5 && dec.rs1 == 0#5 && dec.csrAddr == 0x001#12) = false ∧
+        (dec.funct3 == FUNCT3_PRIV && dec.rd == 0#5 && dec.rs1 == 0#5 && dec.csrAddr == 0x302#12) = false) := by
+    clear hres hnoirq s hinv
+    simp only [Instr.decode?, apply_ite Option.isSome, Option.isSome_some, Option.isSome_none] at hnone
+    simp [rv32iDecode,
+          isValidRTypeFunct7, isValidITypeFunct7, isValidLoadFunct3, isValidCsrFunct3,
+          OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_JAL, OPCODE_JALR,
+          OPCODE_BRANCH, OPCODE_LOAD, OPCODE_STORE, OPCODE_FENCE, OPCODE_SYSTEM,
+          FUNCT3_ADD_SUB, FUNCT3_SLL, FUNCT3_SLT, FUNCT3_SLTU, FUNCT3_XOR, FUNCT3_SRL_SRA,
+          FUNCT3_OR, FUNCT3_AND, FUNCT3_BEQ, FUNCT3_BNE, FUNCT3_BLT, FUNCT3_BGE,
+          FUNCT3_BLTU, FUNCT3_BGEU, FUNCT3_LB, FUNCT3_LH, FUNCT3_LW, FUNCT3_LBU, FUNCT3_LHU,
+          FUNCT3_SB, FUNCT3_SH, FUNCT3_SW, FUNCT3_PRIV,
+          FUNCT3_CSRRW, FUNCT3_CSRRS, FUNCT3_CSRRC, FUNCT3_CSRRWI, FUNCT3_CSRRSI, FUNCT3_CSRRCI] at hnone ⊢
+    revert hnone
+    generalize inp.instr = w
+    intro hnone
+    grind (splits := 20)
+  rcases hfields with ⟨hst, hr, hi, hnlui, hnauipc, hnjal, hjalr, hload, hbr, hsys⟩
+  constructor
+  · simp only [evalComb, hres, hnoirq, Bool.not_false, Bool.true_and]
+    by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_STORE
+    · have hs := hst h
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
+      rcases hs with ⟨⟨hs1, hs2⟩, hs3⟩
+      simp [h, storeWstrb, beq_false_of_ne hs1, beq_false_of_ne hs2, beq_false_of_ne hs3]
+    · simp [h]
+  · simp only [step, hres, hnoirq]
+    have hjalrF : ((rv32iDecode inp.instr).opcode == OPCODE_JALR && (rv32iDecode inp.instr).funct3 == 0#3) = false := by
+      by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_JALR
+      · simp [h, hjalr h]
+      · simp [h]
+    have hbrF : ∀ z a b, evalBranch (rv32iDecode inp.instr) z a b = false := by
+      intro z a b
+      simp only [evalBranch]
+      by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_BRANCH
+      · rcases hbr h with ⟨h1, h2, h3, h4, h5, h6⟩
+        simp [h, h1, h2, h3, h4, h5, h6]
+      · simp [h]
+    have hcsrF : ((rv32iDecode inp.instr).opcode == OPCODE_SYSTEM && isValidCsrFunct3 (rv32iDecode inp.instr).funct3) = false := by
+      by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_SYSTEM
+      · simp [h, (hsys h).1]
+      · simp [h]
+    have hecall : ((rv32iDecode inp.instr).opcode == OPCODE_SYSTEM &&
+        (rv32iDecode inp.instr).funct3 == FUNCT3_PRIV &&
+        (rv32iDecode inp.instr).rd == 0#5 &&
+        (rv32iDecode inp.instr).rs1 == 0#5 &&
+        (rv32iDecode inp.instr).csrAddr == 0x000#12) = false := by
+      by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_SYSTEM
+      · have h0 := (hsys h).2.1; simp only [h, Bool.true_and]; exact h0
+      · simp [h]
+    have hebreak : ((rv32iDecode inp.instr).opcode == OPCODE_SYSTEM &&
+        (rv32iDecode inp.instr).funct3 == FUNCT3_PRIV &&
+        (rv32iDecode inp.instr).rd == 0#5 &&
+        (rv32iDecode inp.instr).rs1 == 0#5 &&
+        (rv32iDecode inp.instr).csrAddr == 0x001#12) = false := by
+      by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_SYSTEM
+      · have h0 := (hsys h).2.2.1; simp only [h, Bool.true_and]; exact h0
+      · simp [h]
+    have hmret : ((rv32iDecode inp.instr).opcode == OPCODE_SYSTEM &&
+        (rv32iDecode inp.instr).funct3 == FUNCT3_PRIV &&
+        (rv32iDecode inp.instr).rd == 0#5 &&
+        (rv32iDecode inp.instr).rs1 == 0#5 &&
+        (rv32iDecode inp.instr).csrAddr == 0x302#12) = false := by
+      by_cases h : (rv32iDecode inp.instr).opcode == OPCODE_SYSTEM
+      · have h0 := (hsys h).2.2.2; simp only [h, Bool.true_and]; exact h0
+      · simp [h]
+    simp [hecall, hebreak, hmret, hcsrF, hnlui, hnauipc, hnjal, hjalrF, hbrF, stepCsrs]
+    by_cases h1 : (rv32iDecode inp.instr).opcode = OPCODE_R_TYPE
+    · simp [h1, hr (by simp [h1])]
+    · by_cases h2 : (rv32iDecode inp.instr).opcode = OPCODE_I_TYPE
+      · simp [h2, hi (by simp [h2]), OPCODE_R_TYPE, OPCODE_I_TYPE]
+      · by_cases h3 : (rv32iDecode inp.instr).opcode = OPCODE_LOAD
+        · simp [h3, hload (by simp [h3]), OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD]
+        · simp [h1, h2, h3]
 
 /-- Execute `n` cycles of the closed RV32I machine (without external interrupts). -/
 def runMachine (rom : Rom) : Nat → Machine → Machine
