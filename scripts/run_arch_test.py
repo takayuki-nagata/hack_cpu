@@ -50,7 +50,8 @@ def run_cmd(cmd, cwd=None, timeout=60):
         )
         return res.returncode, res.stdout, res.stderr
     except subprocess.TimeoutExpired as e:
-        return 124, (e.stdout or ""), f"Command timed out after {timeout}s"
+        stdout = e.stdout.decode("utf-8", errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return 124, stdout, f"Command timed out after {timeout}s"
 
 
 def check_tools():
@@ -254,7 +255,8 @@ def run_single_test(s_file, build_dir=BUILD_DIR):
     if mismatches:
         return False, f"Signature mismatch ({len(mismatches)}+ diffs): " + "; ".join(mismatches)
 
-    return True, f"{expected_words} words matched qemu-system-riscv32"
+    active_words = sum(1 for w in ref_sig if w != "DEADBEEF")
+    return True, f"{active_words} active / {expected_words} total words matched qemu-system-riscv32"
 
 
 def discover_tests(test_filter=None):
@@ -298,29 +300,38 @@ def run_tests(test_filter=None):
 
 
 def run_negative_self_tests():
-    print("[INFO] Running F-01 negative self-tests (verifying broken RTL & empty hex FAIL)...")
-    sample_test = os.path.join(ARCH_TEST_DIR, "tests", "rv32i", "I", "I-add-00.S")
-    if not os.path.exists(sample_test):
-        print(f"[ERROR] Sample test not found: {sample_test}")
-        return False
+    print("[INFO] Running F-01/RE-05 negative self-tests (positive control + empty hex + signature/sim failure checks)...")
+    add_test = os.path.join(ARCH_TEST_DIR, "tests", "rv32i", "I", "I-add-00.S")
+    sub_test = os.path.join(ARCH_TEST_DIR, "tests", "rv32i", "I", "I-sub-00.S")
+    for sample in (add_test, sub_test):
+        if not os.path.exists(sample):
+            print(f"[ERROR] Sample test not found: {sample}")
+            return False
 
     all_ok = True
 
+    # Positive control: unmutated RTL + QEMU reference MUST PASS first
+    pos_ok, pos_msg = run_single_test(add_test, build_dir=BUILD_DIR)
+    if not pos_ok:
+        print(f"[FAIL][POS] Unmutated I-add-00 positive control FAILED: {pos_msg}")
+        return False
+    print(f"[PASS][POS] Unmutated I-add-00 positive control passed ({pos_msg}).")
+
     with tempfile.TemporaryDirectory(prefix="arch_neg_") as tmpdir:
-        # Case 1: Empty hex file must fail tb_hex_runner
+        # Case 1: Empty hex file must fail tb_hex_runner specifically with "loaded 0 words"
         empty_hex = os.path.join(tmpdir, "empty.hex")
         with open(empty_hex, "w") as f:
             f.write("")
         sig_out = os.path.join(tmpdir, "empty.sig")
         _, err = run_dut_sim(empty_hex, sig_out, 0, 4, build_dir=BUILD_DIR, max_cycles=100)
-        if err is None:
-            print("[FAIL][NEG] Empty hex unexpectedly PASSED!")
+        if err is None or "loaded 0 words" not in err:
+            print(f"[FAIL][NEG] Empty hex did not fail with 'loaded 0 words' (got: {err})")
             all_ok = False
         else:
-            print("[PASS][NEG] Empty hex rejected as expected.")
+            print("[PASS][NEG] Empty hex rejected with 'loaded 0 words' as expected.")
 
-        # Helper to copy rtl+testbench, apply a mutation, compile, and run I-add-00.S
-        def test_mutation(label, rel_path, old_str, new_str):
+        # Helper to copy rtl+testbench, apply a mutation, compile, and assert expected failure reason
+        def test_mutation(label, test_s, rel_path, old_str, new_str, expected_reason):
             nonlocal all_ok
             mut_root = os.path.join(tmpdir, label)
             mut_build = os.path.join(mut_root, "build")
@@ -339,27 +350,44 @@ def run_negative_self_tests():
                 print(f"[FAIL][NEG] Mutated VHDL failed to compile for {label}")
                 all_ok = False
                 return
-            ok, msg = run_single_test(sample_test, build_dir=mut_build)
+            ok, msg = run_single_test(test_s, build_dir=mut_build)
             if ok:
                 print(f"[FAIL][NEG] Mutation '{label}' unexpectedly PASSED!")
                 all_ok = False
+            elif expected_reason not in msg:
+                print(f"[FAIL][NEG] Mutation '{label}' failed for wrong reason (expected '{expected_reason}', got: {msg})")
+                all_ok = False
             else:
-                print(f"[PASS][NEG] Mutation '{label}' detected as expected ({msg[:80]}...)")
+                print(f"[PASS][NEG] Mutation '{label}' detected via '{expected_reason}' ({msg[:90]}...)")
 
-        # Case 2: ALU result stuck at zero
+        # Case 2: Signature mismatch path (ALU_SUB mutated to ADD on I-sub-00.S)
+        test_mutation(
+            "sub_as_add",
+            sub_test,
+            os.path.join("rtl", "rv32i", "rv32i_alu.vhd"),
+            "res_int <= std_logic_vector(signed(a) - signed(b));",
+            "res_int <= std_logic_vector(signed(a) + signed(b));",
+            "Signature mismatch",
+        )
+
+        # Case 3: ALU result stuck at zero (simulation timeout / halt failure)
         test_mutation(
             "alu_zero",
+            add_test,
             os.path.join("rtl", "rv32i", "rv32i_alu.vhd"),
             "result <= res_int;",
             "result <= (others => '0');",
+            "Simulation error",
         )
 
-        # Case 3: PC frozen
+        # Case 4: PC frozen (simulation timeout)
         test_mutation(
             "pc_frozen",
+            add_test,
             os.path.join("rtl", "unified", "unified_cpu.vhd"),
             "pc_reg <= next_pc;",
             "pc_reg <= pc_reg;",
+            "timed out",
         )
 
     return all_ok
