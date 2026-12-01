@@ -309,6 +309,56 @@ theorem isIrqPending_iff (csrs : CsrState) (t e s : Bool) :
     cases (csrs.mie.getLsbD 3 && s) <;>
     cases (csrs.mie.getLsbD 7 && t) <;> rfl
 
+/-- `IALIGN = 32` alignment invariant on `mepc` (`mepc[1:0] = 0`). -/
+def mepcAligned (csrs : CsrState) : Prop :=
+  csrs.mepc &&& 0xFFFFFFFC#32 = csrs.mepc
+
+/-- The reset/default `CsrState` satisfies `mepcAligned`. -/
+theorem mepcAligned_default : mepcAligned {} := by
+  unfold mepcAligned; decide
+
+private theorem bv_and_mask_idem (x : BitVec 32) :
+    (x &&& 0xFFFFFFFC#32) &&& 0xFFFFFFFC#32 = x &&& 0xFFFFFFFC#32 := by
+  bv_decide
+
+/-- `writeCsr` preserves `mepcAligned` across all CSR addresses and write values. -/
+theorem writeCsr_preserves_mepcAligned (csrs : CsrState) (addr : BitVec 12) (wval : BitVec 32)
+    (h : mepcAligned csrs) :
+    mepcAligned (writeCsr csrs addr wval) := by
+  unfold mepcAligned writeCsr
+  split
+  · exact h
+  · split
+    · exact h
+    · split
+      · exact h
+      · split
+        · exact h
+        · split
+          · exact bv_and_mask_idem wval
+          · split
+            · exact h
+            · split
+              · exact h
+              · exact h
+
+/-- `stepCsrs` preserves `mepcAligned` across reset, traps, `MRET`, and CSR writes. -/
+theorem stepCsrs_preserves_mepcAligned (csrs : CsrState) (reset : Bool)
+    (addr : BitVec 12) (wdata : BitVec 32) (op : BitVec 3)
+    (te : Bool) (cause pc val : BitVec 32) (tr t e s : Bool)
+    (h : mepcAligned csrs) :
+    mepcAligned (stepCsrs csrs reset addr wdata op te cause pc val tr t e s) := by
+  unfold stepCsrs
+  split
+  · exact mepcAligned_default
+  · split
+    · exact bv_and_mask_idem pc
+    · split
+      · exact h
+      · split
+        · exact writeCsr_preserves_mepcAligned csrs addr _ h
+        · exact h
+
 /-- Interrupt Mask & Priority Soundness Theorem:
     Any cause returned by `pendingIrqCause?` is guaranteed to be enabled in `mie`, asserted on its
     input line, and strictly higher priority (`MEI > MSI > MTI`) than any other enabled pending IRQ.

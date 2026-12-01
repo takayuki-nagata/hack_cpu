@@ -266,6 +266,24 @@ theorem projectHackRam_write_eq (mem : Rv32i.Mem) (a15 : BitVec 15) (val : BitVe
              Rv32i.updateMemStrobed, Rv32i.applyByteStrobe]
   cases (hackWordToByteAddr a15).getLsbD 1 <;> simp <;> bv_decide
 
+/-- Updating a 16-bit Hack word at `a` in a unified 32-bit byte-strobed RAM preserves all other
+    projected Hack RAM addresses `b ≠ a`, even when `a` and `b` share the same 32-bit word (RE-07). -/
+theorem projectHackRam_write_ne (mem : Rv32i.Mem) (a b : BitVec 15) (val : BitVec 16)
+    (hne : a ≠ b) :
+    projectHackRamFromUnifiedMem (writeHackWordToUnifiedMem mem a val) b =
+      projectHackRamFromUnifiedMem mem b := by
+  simp only [projectHackRamFromUnifiedMem, writeHackWordToUnifiedMem, Rv32i.updateMemStrobed]
+  by_cases hword : Rv32i.wordIndex (hackWordToByteAddr b) = Rv32i.wordIndex (hackWordToByteAddr a)
+  · have hhalf : (hackWordToByteAddr a).getLsbD 1 ≠ (hackWordToByteAddr b).getLsbD 1 := by
+      simp only [Rv32i.wordIndex, hackWordToByteAddr] at hword ⊢
+      bv_decide
+    cases ha : (hackWordToByteAddr a).getLsbD 1 <;> cases hb : (hackWordToByteAddr b).getLsbD 1
+    · exact False.elim (hhalf (ha.trans hb.symm))
+    · simp only [hword, Rv32i.applyByteStrobe]; simp; bv_decide
+    · simp only [hword, Rv32i.applyByteStrobe]; simp; bv_decide
+    · exact False.elim (hhalf (ha.trans hb.symm))
+  · cases (hackWordToByteAddr a).getLsbD 1 <;> simp [hword]
+
 /-- Closed Unified machine state combining `UnifiedState` with both a 32-bit byte-strobed
     RV32I memory map and a 16-bit Hack RAM view.
     In `.rv32i` mode, memory reads/writes access `rvMem (wordIndex addr)` via 4-bit `memWstrb`;

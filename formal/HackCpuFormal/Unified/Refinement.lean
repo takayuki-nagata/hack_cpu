@@ -479,6 +479,73 @@ theorem unified_runs_rv32i_rom_identically (rom : Rv32i.Rom)
     simp only [Unified.runMachine, Rv32i.runMachine]
     exact ⟨hrun.1, hrun.2.1, hrun.2.2.1.trans hRam0⟩
 
+/-- Multi-cycle IRQ-aware machine-level bisimulation in latched `.rv32i` mode (RE-07). -/
+theorem unified_runMachineWithIrqs_rv32i_latched (rom : Rv32i.Rom)
+    (irqs : List (Bool × Bool × Bool)) (m : Unified.Machine)
+    (hLatched : m.cpu.modeDet = { latched := some .rv32i }) :
+    let uFinal := Unified.runMachineWithIrqs (embedRv32iRom rom) irqs m
+    let rFinal := Rv32i.runMachineWithIrqs rom irqs { cpu := m.cpu.rv, mem := m.rvMem }
+    uFinal.cpu.rv = rFinal.cpu ∧
+    uFinal.rvMem = rFinal.mem ∧
+    uFinal.hackRam = m.hackRam ∧
+    uFinal.cpu.modeDet = { latched := some .rv32i } := by
+  induction irqs generalizing m with
+  | nil => simp [Unified.runMachineWithIrqs, Rv32i.runMachineWithIrqs, hLatched]
+  | cons hd tl ih =>
+    rcases hd with ⟨t, e, s⟩
+    have hMode : evalMode m.cpu.modeDet (embedRv32iRom rom m.cpu.rv.pc) = .rv32i := by
+      simp [evalMode, hLatched]
+    have hstep := unified_stepMachine_rv32i rom m t e s hMode
+    rcases hstep with ⟨hCpu, hMem, hRam, hLat'⟩
+    have ih' := ih (Unified.stepMachine (embedRv32iRom rom) m t e s) hLat'
+    have hStEq :
+        ({ cpu := (Unified.stepMachine (embedRv32iRom rom) m t e s).cpu.rv
+           mem := (Unified.stepMachine (embedRv32iRom rom) m t e s).rvMem } : Rv32i.Machine) =
+        Rv32i.stepMachine rom { cpu := m.cpu.rv, mem := m.rvMem } t e s := by
+      cases h : Rv32i.stepMachine rom { cpu := m.cpu.rv, mem := m.rvMem } t e s
+      simp_all
+    dsimp only [] at ih'
+    rw [hStEq] at ih'
+    simp only [Unified.runMachineWithIrqs, Rv32i.runMachineWithIrqs]
+    exact ⟨ih'.1, ih'.2.1, ih'.2.2.1.trans hRam, ih'.2.2.2⟩
+
+/-- **End-to-End IRQ-Aware RV32I Whole-Program Bisimulation Theorem (RE-07)**:
+    For any RV32I ROM `rom` whose entry instruction at `PC = 0` satisfies `isRiscvFirstInstr (rom 0#30) = true`,
+    and any per-cycle external interrupt trace `irqs : List (Bool × Bool × Bool)`,
+    executing `Unified.runMachineWithIrqs` from reset produces the exact same RV32I CPU state
+    and 32-bit memory contents as standalone `Rv32i.runMachineWithIrqs`, while leaving `hackRam` untouched. -/
+theorem unified_runs_rv32i_rom_with_irqs (rom : Rv32i.Rom)
+    (mem0 : Rv32i.Mem) (ram0 : Hack.Ram) (irqs : List (Bool × Bool × Bool))
+    (hEntry : isRiscvFirstInstr (rom 0#30) = true) :
+    let m0 : Unified.Machine := { cpu := {}, rvMem := mem0, hackRam := ram0 }
+    let uFinal := Unified.runMachineWithIrqs (embedRv32iRom rom) irqs m0
+    let rFinal := Rv32i.runMachineWithIrqs rom irqs { cpu := {}, mem := mem0 }
+    uFinal.cpu.rv = rFinal.cpu ∧
+    uFinal.rvMem = rFinal.mem ∧
+    uFinal.hackRam = ram0 := by
+  cases irqs with
+  | nil => simp [Unified.runMachineWithIrqs, Rv32i.runMachineWithIrqs]
+  | cons hd tl =>
+    rcases hd with ⟨t, e, s⟩
+    let m0 : Unified.Machine := { cpu := {}, rvMem := mem0, hackRam := ram0 }
+    have hIdx0 : Rv32i.wordIndex ({} : UnifiedState).rv.pc = 0#30 := by decide
+    have hMode0 : evalMode m0.cpu.modeDet (embedRv32iRom rom m0.cpu.rv.pc) = .rv32i := by
+      simp [m0, evalMode, detectFirstInstr, embedRv32iRom, hIdx0, hEntry]
+    have hstep0 := unified_stepMachine_rv32i rom m0 t e s hMode0
+    rcases hstep0 with ⟨hCpu0, hMem0, hRam0, hLat1⟩
+    have hrun := unified_runMachineWithIrqs_rv32i_latched rom tl
+                   (Unified.stepMachine (embedRv32iRom rom) m0 t e s) hLat1
+    have hStEq :
+        ({ cpu := (Unified.stepMachine (embedRv32iRom rom) m0 t e s).cpu.rv
+           mem := (Unified.stepMachine (embedRv32iRom rom) m0 t e s).rvMem } : Rv32i.Machine) =
+        Rv32i.stepMachine rom { cpu := {}, mem := mem0 } t e s := by
+      cases h : Rv32i.stepMachine rom { cpu := {}, mem := mem0 } t e s
+      simp_all [m0]
+    dsimp only [] at hrun
+    rw [hStEq] at hrun
+    simp only [Unified.runMachineWithIrqs, Rv32i.runMachineWithIrqs]
+    exact ⟨hrun.1, hrun.2.1, hrun.2.2.1.trans hRam0⟩
+
 /-- Single-cycle machine-level bisimulation step in `.hack` mode. -/
 theorem unified_stepMachine_hack (rom : Hack.Rom) (m : Unified.Machine)
     (t e s : Bool)

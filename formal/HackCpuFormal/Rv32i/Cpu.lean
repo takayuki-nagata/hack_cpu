@@ -801,6 +801,142 @@ theorem step_encode_mret (s : Rv32iState) (dataIn : BitVec 32)
   refine ⟨rfl, rfl, ?_⟩
   simpa using hmret
 
+/-- `step` preserves the `mepcAligned` (`mepc[1:0] = 0`) invariant on every cycle (RE-06). -/
+theorem step_preserves_mepc_aligned (s : Rv32iState) (inp : Rv32iInput)
+    (h : mepcAligned s.csrs) :
+    mepcAligned (step s inp).csrs := by
+  unfold step
+  split
+  · exact mepcAligned_default
+  · exact stepCsrs_preserves_mepcAligned s.csrs false _ _ _ _ _ _ _ _ _ _ _ h
+
+/-- Per-instruction `step` specification for `BEQ rs1, rs2, imm12` (RE-07). -/
+theorem step_encode_beq (s : Rv32iState) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.branch .beq rs1 rs2 imm12).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = (if s.regs.read rs1 == s.regs.read rs2
+             then s.pc + (imm12 ++ 0#1).signExtend 32
+             else s.pc + 4#32) ∧
+    s'.regs = s.regs ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encB (imm12 ++ 0#1) rs2 rs1 FUNCT3_BEQ (by bv_decide)
+  rcases hdec with ⟨hop, hf3, hrs1, hrs2, himm⟩
+  have hz : (s.regs.read rs1 - s.regs.read rs2 = 0#32) ↔ (s.regs.read rs1 = s.regs.read rs2) := by
+    bv_decide
+  simp only [Instr.encode, BranchCond.toFunct3, step, selectAluInputs, evalBranch, hnoirq,
+             hop, hf3, hrs1, hrs2, himm]
+  simp [stepCsrs, rv32iAlu, isValidCsrFunct3, hz,
+        ALU_SUB, ALU_ADD, FUNCT3_BEQ,
+        OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD, OPCODE_STORE,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `LW rd, imm12(rs1)` (RE-07). -/
+theorem step_encode_lw (s : Rv32iState) (rd rs1 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.load .word rd rs1 imm12).encode, dataIn := dataIn, reset := false }
+    let comb := evalComb s inp
+    let s' := step s inp
+    comb.dataAddr = s.regs.read rs1 + imm12.signExtend 32 ∧
+    comb.memWrite = false ∧
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs.write rd dataIn ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encI imm12 rs1 FUNCT3_LW rd OPCODE_LOAD (Or.inr (Or.inl rfl))
+  rcases hdec with ⟨hop, hrd, hf3, hrs1, himm, _, _⟩
+  simp only [Instr.encode, LoadWidth.toFunct3, evalComb, step, selectAluInputs, evalBranch, hnoirq,
+             hop, hrd, hf3, hrs1, himm]
+  simp [stepCsrs, rv32iAlu, steerLoad, isValidLoadFunct3, isValidCsrFunct3,
+        ALU_ADD, FUNCT3_LB, FUNCT3_LBU, FUNCT3_LH, FUNCT3_LHU, FUNCT3_LW,
+        OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD, OPCODE_STORE,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `SW rs2, imm12(rs1)` (RE-07). -/
+theorem step_encode_sw (s : Rv32iState) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.store .word rs1 rs2 imm12).encode, dataIn := dataIn, reset := false }
+    let comb := evalComb s inp
+    let s' := step s inp
+    comb.dataAddr = s.regs.read rs1 + imm12.signExtend 32 ∧
+    comb.dataOut = s.regs.read rs2 ∧
+    comb.memWrite = true ∧
+    comb.memWstrb = 0b1111#4 ∧
+    s'.pc = s.pc + 4#32 ∧ s'.regs = s.regs ∧ s'.csrs = s.csrs := by
+  have hdec := decode_encS imm12 rs2 rs1 FUNCT3_SW
+  rcases hdec with ⟨hop, hf3, hrs1, hrs2, himm⟩
+  simp only [Instr.encode, StoreWidth.toFunct3, evalComb, step, selectAluInputs, evalBranch, hnoirq,
+             hop, hf3, hrs1, hrs2, himm]
+  simp [stepCsrs, rv32iAlu, steerStore, storeWstrb, isValidCsrFunct3,
+        ALU_ADD, FUNCT3_SB, FUNCT3_SH, FUNCT3_SW,
+        OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD, OPCODE_STORE,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `SLLI rd, rs1, shamt` (RE-07). -/
+theorem step_encode_slli (s : Rv32iState) (rd rs1 shamt : BitVec 5) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.immAlu (.slli shamt) rd rs1).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧
+    s'.regs = s.regs.write rd (s.regs.read rs1 <<< shamt.toNat) ∧
+    s'.csrs = s.csrs := by
+  have hdec := decode_encI (0b0000000#7 ++ shamt) rs1 FUNCT3_SLL rd OPCODE_I_TYPE (Or.inl rfl)
+  rcases hdec with ⟨hop, hrd, hf3, hrs1, himm, _, hf7⟩
+  have hf70 : BitVec.extractLsb' 5 7 (0#7 ++ shamt) = 0#7 := by bv_decide
+  have hsh : ∀ x : BitVec 32,
+      x <<< ((BitVec.signExtend 32 (0#7 ++ shamt)).toNat % 32) = x <<< shamt.toNat := by
+    intro x
+    have hm : (BitVec.signExtend 32 (0#7 ++ shamt)).toNat % 32 = shamt.toNat := by
+      have ht : (BitVec.signExtend 32 (0#7 ++ shamt)).truncate 5 = shamt := by bv_decide
+      simpa [BitVec.truncate, BitVec.toNat_setWidth] using congrArg BitVec.toNat ht
+    rw [hm]
+  simp only [Instr.encode, ImmAluOp.toImm12, ImmAluOp.toFunct3,
+             step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, himm, hf7]
+  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidITypeFunct7, isValidCsrFunct3, hf70, hsh,
+        ALU_ADD, ALU_SUB, ALU_SLL, FUNCT3_ADD_SUB, FUNCT3_SLL,
+        OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `SLT rd, rs1, rs2` (RE-07). -/
+theorem step_encode_slt (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.regAlu .slt rd rs1 rs2).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.pc + 4#32 ∧
+    s'.regs = s.regs.write rd (if (s.regs.read rs1).slt (s.regs.read rs2) then 1#32 else 0#32) ∧
+    s'.csrs = s.csrs := by
+  have hdec := decode_encR 0b0000000#7 rs2 rs1 FUNCT3_SLT rd
+  rcases hdec with ⟨hop, hrd, hf3, hrs1, hrs2, hf7⟩
+  simp only [Instr.encode, RegAluOp.toFunct7, RegAluOp.toFunct3,
+             step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, hrs2, hf7]
+  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3,
+        ALU_ADD, ALU_SUB, ALU_SLL, ALU_SLT, FUNCT3_ADD_SUB, FUNCT3_SLL, FUNCT3_SLT, FUNCT3_SRL_SRA,
+        OPCODE_R_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `CSRRS rd, csr, rs1` (RE-07). -/
+theorem step_encode_csrrs (s : Rv32iState) (rd rs1 : BitVec 5) (csr : BitVec 12) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.csrReg .rs rd rs1 csr).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    let oldVal := readCsr s.csrs csr false false false
+    s'.pc = s.pc + 4#32 ∧
+    s'.regs = s.regs.write rd oldVal ∧
+    s'.csrs = writeCsr s.csrs csr (oldVal ||| s.regs.read rs1) := by
+  have hdec := decode_encCsr csr rs1 FUNCT3_CSRRS rd
+  rcases hdec with ⟨hop, hcsr, hrs1, hf3, hrd, _⟩
+  simp only [Instr.encode, CsrRmwOp.toFunct3, step, evalBranch, hnoirq, hop, hcsr, hrs1, hf3, hrd]
+  simp [stepCsrs, isValidCsrFunct3,
+        FUNCT3_PRIV, FUNCT3_CSRRW, FUNCT3_CSRRS, FUNCT3_CSRRWI, FUNCT3_CSRRSI, FUNCT3_CSRRCI,
+        OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD,
+        OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
+
+/-- Per-instruction `step` specification for `EBREAK` (RE-07). -/
+theorem step_encode_ebreak (s : Rv32iState) (dataIn : BitVec 32)
+    (hnoirq : isIrqPending s.csrs false false false = false) :
+    let inp : Rv32iInput := { instr := (Instr.system .ebreak).encode, dataIn := dataIn, reset := false }
+    let s' := step s inp
+    s'.pc = s.csrs.mtvec ∧ s'.regs = s.regs ∧
+    s'.csrs.mepc = (s.pc &&& 0xFFFFFFFC#32) ∧ s'.csrs.mcause = TrapCause.breakpoint.toWord := by
+  have hdec := decode_encCsr 0x001#12 0#5 FUNCT3_PRIV 0#5
+  rcases hdec with ⟨hop, hcsr, hrs1, hf3, hrd, _⟩
+  simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hrs1, hf3, hrd]
+  simp [stepCsrs, OPCODE_SYSTEM, FUNCT3_PRIV]
+
 /-- **Reserved / Unmapped Instruction Strict NOP Theorem (RE-02)**:
     Any 32-bit word for which `Instr.decode? word = none` (unknown opcode, invalid `funct7`
     for R-type or I-type shifts, invalid `LOAD`/`STORE`/`BRANCH`/`JALR` `funct3`, reserved

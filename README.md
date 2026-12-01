@@ -68,8 +68,8 @@ Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File
 - `unified_cpu.vhd`: Top-level dual-ISA CPU core executing both Hack and RISC-V machine code on a single unified datapath.
 
 #### Unified Hack-Mode Addressing, Memory Mapping & Boot-Entry Contract
-- **Byte-Addressed Program Counter (`rv.pc = 2 * hack_pc`)**: In `.hack` mode, the 32-bit byte-addressed `pc` maintains 2-byte alignment (`pc[0] = 0`). Sequential instructions advance `pc` by `+2`, and taken Hack jumps (`JGT`, `JEQ`, `JGE`, `JLT`, `JNE`, `JLE`, `JMP`) load `((A[15:0]).zeroExtend 32) <<< 1` (`2 * A`), so the 15-bit Hack word address is always `(pc >>> 1)[14:0]`. In standalone `Hack.Machine`, `fetchRom` indexes 16-bit `pcReg` while the external hardware ROM pin `pc` is 15-bit (`pcReg[14:0]`), so whole-machine hardware equivalence assumes `rom.length ≤ 32768` and `pcReg.toNat < 32768` (`RomFits15Bit`, `fetchRom_eq_pin_when_in_15bit`).
-- **16-Bit Memory Write Strobe & Unified Bus Mapping**: In `.hack` mode, `unified_cpu` emits the 15-bit word address in `data_addr[14:0]` (upper bits sign-extended from `A`) with `mem_wstrb = "0011"` on writes (`writeM = true`) and `"0000"` on reads. When attaching a single unified 32-bit byte-addressed RAM externally, a Hack word address `a15` maps to byte address `a15 << 1` (`hackWordToByteAddr`, `projectHackRamFromUnifiedMem`, `projectHackRam_write_eq`).
+- **Byte-Addressed Program Counter (`rv.pc = 2 * hack_pc`)**: In `.hack` mode, the 32-bit byte-addressed `pc` maintains 2-byte alignment (`pc[0] = 0`). Sequential instructions advance `pc` by `+2`, and taken Hack jumps (`JGT`, `JEQ`, `JGE`, `JLT`, `JNE`, `JLE`, `JMP`) load `((A[15:0]).zeroExtend 32) <<< 1` (`2 * A`), so the 15-bit Hack word address is always `(pc >>> 1)[14:0]`. In standalone `Hack.Machine`, `fetchRom` indexes 16-bit `pcReg` while the external hardware ROM pin `pc` is 15-bit (`pcReg[14:0]`); `fetchRom_eq_pin_when_in_15bit` proves single-fetch ROM equivalence when `pcReg.toNat < 32768` (with `RomFits15Bit` capturing `rom.length ≤ 32768`).
+- **16-Bit Memory Write Strobe & Unified Bus Mapping**: In `.hack` mode, `unified_cpu` emits the 15-bit word address in `data_addr[14:0]` (upper bits sign-extended from `A`) with `mem_wstrb = "0011"` on writes (`writeM = true`) and `"0000"` on reads. When attaching a single unified 32-bit byte-addressed RAM externally, a Hack word address `a15` maps to byte address `a15 << 1` (`hackWordToByteAddr`, `projectHackRamFromUnifiedMem`, `projectHackRam_write_eq`, `projectHackRam_write_ne`).
 - **Reserved Hack `comp` Codes**: The Hack bisimulation theorems (`unified_hack_step_bisim`, `unified_runs_hack_rom_identically`) are scoped to the 18 standard Nand2Tetris `Comp` encodings (`Hack.isStandardComp`). For non-standard/reserved 6-bit `comp` encodings, `hack_translator.vhd` and `Unified.translateHack` deterministically fall back to `D + Y` (`ALU_ADD`), which differs from standalone `Hack.alu` (direct 6-bit control-bit evaluation).
 - **Boot-Entry Contract (`isHackEntryWord`)**: Any 16-bit Hack entry word at `PC = 0` whose low 7 bits do not collide with the 10 executable 32-bit RISC-V base opcodes (`isHackEntryWord w16 = true`) deterministically boots into `.hack` mode. Quantitatively, **2,560 out of 32,768 Hack A-instructions** (e.g., `@19`) and **2,736 valid Hack instructions overall** collide with RV32I opcodes and boot into `.rv32i` mode; standard entry words such as `@16384` (`0x4000`, the `m2h` `crt0` stack-init instruction), `@256` (`0x0100`), `@15` (`0x000F`), `@0`, and `0;JMP` (`0xEA87`) satisfy `isHackEntryWord`.
 
@@ -106,17 +106,17 @@ closing the entire specification chain mathematically in Lean 4 while binding ev
 All proofs contain **zero `sorry`** and **zero user-defined axioms**, enforced at build time by `Audit.lean` (`Lean.collectAxioms`) and `-DwarningAsError=true`. Theorems proved via `bv_decide` rely on Lean 4's standard axioms (`propext`, `Classical.choice`, `Quot.sound`) plus `bv_decide`'s native SAT certificate checker axioms (`_native.bv_decide.ax_*`), so the TCB is the Lean 4 kernel + `bv_decide` native checker + Lean compiler.
 - **ALU, Decode/Encode & Sub-Word Memory Soundness**:
   - Bijection between 6-bit Hack control words and `AluCtrl`, closed-form arithmetic correctness of all 18 Hack `Comp` variants (`alu_comp_correct`), flag trichotomy (`alu_flags_trichotomy`), and equivalence of all 8 `JumpCond` variants with signed 16-bit relational comparisons.
-  - Encoder/decoder roundtrip identity and bitfield partition theorems for Hack (`Instr.decode?_encode`) and all 47 RV32I + Zicsr + M-Trap instructions (`encR`..`encFence`, immediate alignment & sign-extension).
+  - Encoder/decoder roundtrip identity and injectivity theorems for Hack (`Hack.Instr.decode?_encode`) and all 47 RV32I + Zicsr + M-Trap instructions (`Rv32i.Instr.decode?_encode`, `Rv32i.Instr.encode_injective`, `encR`..`encFence`, immediate alignment & sign-extension), plus strict NOP semantics for all unmapped encodings (`step_invalid_instr_is_nop`) and representative per-instruction `step` specifications (`step_encode_lui`, `step_encode_add`, `step_encode_beq`, `step_encode_lw`, `step_encode_sw`, `step_encode_slli`, `step_encode_slt`, `step_encode_csrrs`, `step_encode_ecall`, `step_encode_ebreak`, `step_encode_mret`).
   - RV32I 32-bit ALU operations, 5-bit shift amount masking, unused opcode zero default (`rv32iAlu_unused_zero`), and all 6 branch comparisons (`evalBranch_spec`).
   - Sub-word Store-to-Load roundtrip theorems (`store_load_roundtrip_sb`, `store_load_roundtrip_sh`, `store_load_roundtrip_sw`) and untouched byte-lane preservation across all byte alignments.
 - **CSR, Trap & Interrupt Priority Specification**:
   - Structural $x0 = 0$ register file invariance (`read_zero`, `write_zero`, `read_write_self`, `read_write_ne`).
-  - Read-after-write roundtrips across all writable CSRs (`writeCsr_readCsr_id`), `misa`/`mip`/unmapped read-only preservation, `CSRRS`/`CSRRC` with `wdata = 0` state preservation (`stepCsrs_set_clear_zero_noop`), trap entry / `MRET` `mstatus.MIE` $\leftrightarrow$ `MPIE` stack transitions, `MEI (11) > MSI (3) > MTI (7)` priority strictly over masked `mie &&& mip` (`pendingIrqCause?_masked_and_prioritized`), and asynchronous interrupt preemption without architectural side effects (`irq_preempts_without_side_effects`).
+  - Write-back identity across all CSRs (`writeCsr_readCsr_id`) and `CSRRS`/`CSRRC` with `wdata = 0` state preservation (`stepCsrs_set_clear_zero_noop`) under the `mepcAligned` (`mepc[1:0] = 0`) invariant — which holds at reset (`mepcAligned_default`) and is preserved by every CPU step (`step_preserves_mepc_aligned`) — alongside `misa`/`mip`/unmapped read-only preservation, trap entry / `MRET` `mstatus.MIE` $\leftrightarrow$ `MPIE` stack transitions, `MEI (11) > MSI (3) > MTI (7)` priority strictly over masked `mie &&& mip` (`pendingIrqCause?_masked_and_prioritized`), and asynchronous interrupt preemption without architectural side effects (`irq_preempts_without_side_effects`).
   - Same-register hazard theorems (`step_jalr_same_rd_rs1` for `JALR rd, rs1` with `rd = rs1`, and `step_csrrw_atomic_swap_mscratch` for `CSRRW rd, csr, rs1` with `rd = rs1`).
 - **Unified Refinement, Bisimulation & Mode Isolation**:
   - **Micro-Op Translation Soundness (`translateHack_comp_sound`, `translateHack_standard_c_sound`)**: For every 16-bit operand pair $(D, Y)$ and every one of the 18 standard Hack `Comp` variants, executing the translated micro-op on the 32-bit `rv32iAlu` produces the exact 32-bit sign-extension of the 16-bit `Hack.alu` output and identical `zr`/`ng` flags.
   - **Single-Step & Whole-Program Bisimulation**:
-    - `unified_rv32i_step_bisim` & `unified_runs_rv32i_rom_identically`: Model-level composition consistency proving that once `.rv32i` mode is latched, `Unified` steps identically to standalone `Rv32i` (RTL shared-datapath equivalence is bound separately via the 10k+ cycle `unified_cpu_diff_tb` trace).
+    - `unified_rv32i_step_bisim`, `unified_runs_rv32i_rom_identically` & `unified_runs_rv32i_rom_with_irqs`: Model-level composition consistency proving that once `.rv32i` mode is latched, `Unified` steps identically to standalone `Rv32i` (including under arbitrary per-cycle external interrupt traces; RTL shared-datapath equivalence is bound separately via the 10k+ cycle `unified_cpu_diff_tb` trace).
     - `unified_hack_step_bisim` & `unified_runs_hack_rom_identically`: In `.hack` mode (for standard 18 `Comp` instructions with `reset = false`), `Unified` is step-by-step and whole-program (`ROM + RAM`) bisimilar to standalone `Hack` under `projHackState` (`A = x1[15:0]`, `D = x2[15:0]`, `PC = (pc >>> 1)[15:0]`) and 2-byte PC alignment (`HackPcAligned`).
   - **Mode Detector Persistence, Non-Interference & Reset State Erasure**: Once latched on cycle 0 (`rv32i_instr_boots_rv32i`, `hack_crt0_16384_boots_hack`), the execution mode persists across arbitrary instruction streams (`modeDet_multi_step_persistence`). While in `.hack` mode, `x0`, upper registers `x3..x31`, and `csrs` are never modified and external interrupt pins have zero effect (`unified_hack_mode_isolation`). Asserting `reset = true` erases the mode latch and all architectural state (`unified_reset_state_erasure`), preventing cross-mode state leakage.
 
@@ -143,9 +143,9 @@ The Lean 4 formal model intentionally abstracts away physical hardware implement
 - Post-synthesis and post-place-and-route gate-level netlist equivalence.
 
 In addition, the RV32I + Zicsr Machine-Mode core makes the following **intentional ISA simplifications** (shared identically by Lean 4 and VHDL RTL):
-- **No synchronous exception traps for illegal instructions or misaligned accesses**: Unknown opcodes, non-RV32I `funct7` values (e.g. `MUL`), and reserved `SYSTEM funct3 = 100` suppress register/CSR writes and advance `PC` by `+4` as NOPs rather than raising an illegal-instruction exception (`mcause = 2`). Unmapped CSR reads return `0` without trapping.
+- **No synchronous exception traps for illegal instructions or misaligned accesses**: Every encoding with `Rv32i.Instr.decode? w = none` (unknown opcodes, non-RV32I R-type or I-type-shift `funct7` values, invalid `LOAD`/`STORE`/`BRANCH`/`JALR` `funct3`, reserved `SYSTEM funct3 = 100`, and `ECALL`/`EBREAK`/`MRET` with non-zero `rd`/`rs1`) suppresses memory/register/CSR writes and advances `PC` by `+4` as a strict NOP (`step_invalid_instr_is_nop`) rather than raising an illegal-instruction exception (`mcause = 2`). Unmapped CSR reads return `0` without trapping.
 - **No misaligned load/store/branch exceptions**: Sub-word loads/stores operate within the addressed 32-bit word (`SW` asserts `wstrb = 1111` on `wordIndex addr`); misaligned branch/jump targets do not raise instruction-address-misaligned exceptions (`mcause = 0`).
-- **Simplified CSR WARL fields**: `mepc[1:0]` is hardwired to `00` (`IALIGN = 32` per Privileged Spec §3.1.14), while `mtvec` (no vectored `MODE` masking) and `mstatus` (e.g., `MPP` / reserved bits) store all written bits directly without full WARL bit-masking.
+- **Simplified CSR WARL fields & misaligned-PC interrupt return**: `mepc[1:0]` is hardwired to `00` (`IALIGN = 32` per Privileged Spec §3.1.14), while `mtvec` (no vectored `MODE` masking) and `mstatus` (e.g., `MPP` / reserved bits) store all written bits directly without full WARL bit-masking. Because misaligned jumps do not trap, if an asynchronous interrupt occurs while `pc[1] = 1`, `mepc` saves `pc &&& 0xFFFFFFFC` and `MRET` returns to the 4-byte-aligned address rather than `pc`.
 - **Standalone vs. Unified Hack reset semantics**: Standalone `rtl/hack/cpu.vhd` follows Nand2Tetris semantics (resetting only `PC` while preserving `A`/`D` and not gating `writeM`), whereas `rtl/unified/unified_cpu.vhd` erases all registers, CSRs, and the mode latch on reset and suppresses `memWrite` (`unified_reset_state_erasure`).
 
 ---
@@ -158,13 +158,13 @@ This project uses **[GHDL](https://ghdl.github.io/ghdl/)** (VHDL-2008 standard),
 
 #### On Fedora Linux:
 ```bash
-sudo dnf install -y ghdl gtkwave make python3 gcc-riscv64-linux-gnu
+sudo dnf install -y ghdl gtkwave make python3 gcc-riscv64-linux-gnu qemu-system-riscv
 ```
 
 #### On Ubuntu / Debian:
 ```bash
 sudo apt-get update
-sudo apt-get install -y ghdl gtkwave make python3 gcc-riscv64-linux-gnu
+sudo apt-get install -y ghdl gtkwave make python3 gcc-riscv64-linux-gnu qemu-system-misc
 ```
 
 #### Lean 4 Toolchain (for Formal Verification):
@@ -196,7 +196,7 @@ make test
 
 Run specific test targets:
 ```bash
-make test-arch-compliance  # Run official riscv-arch-test (45 assembly test cases: 39 RV32I + 6 Zicsr)
+make test-arch-compliance  # Run official riscv-arch-test on unified_cpu (45 cases: 39 RV32I + 6 Zicsr) verified against qemu-system-riscv32 (standalone rv32i_cpu is tested via make test-rv32i / make test-formal-rv32i)
 make test-compliance       # Run RISC-V VHDL spec compliance testbench
 make test-csr              # Test Machine-Mode CSRs & Trap Unit
 make test-unified          # Test Unified Dual-ISA Auto-Detection Core
