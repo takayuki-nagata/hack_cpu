@@ -5,6 +5,7 @@ moreLeanArgs = ["-DwarningAsError=true"]
 
 [[lean_lib]]
 name = "HackCpuFormal"
+globs = ["HackCpuFormal", "HackCpuFormal.+"]
 
 [[lean_exe]]
 name = "gen-vectors"

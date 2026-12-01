@@ -1,30 +1,64 @@
 import Lean
 import HackCpuFormal
+import HackCpuFormal.Main
 
 open Lean
 
 namespace HackCpuFormal.Audit
 
-private def isBvDecideAxiom (ax : Name) : Bool :=
-  (ax.toString.splitOn "._native.bv_decide.ax_").length > 1
+private def isProjectModule (m : Name) : Bool :=
+  m == `HackCpuFormal || m.getRoot == `HackCpuFormal
 
-private def isAllowedAxiom (ax : Name) : Bool :=
+private def isProjectDecl (env : Environment) (name : Name) : Bool :=
+  match env.getModuleIdxFor? name with
+  | some idx =>
+    match env.header.moduleNames[idx.toNat]? with
+    | some modName => isProjectModule modName
+    | none => false
+  | none =>
+    -- Declaration defined in the current module (`HackCpuFormal.Audit`)
+    true
+
+/--
+A `bv_decide` native axiom is only allowed if:
+1. Its name has the shape `<parent>._native.bv_decide.ax_<suffix>` where `<parent>`
+   is an existing declaration in the environment, AND
+2. Its type is an equality `Std.Tactic.BVDecide.Reflect.verifyBVExpr _ _ = true`
+   (closing spoofed axioms such as `axiom HackCpuFormal.x._native.bv_decide.ax_1 : False`).
+-/
+private def isBvDecideAxiom (env : Environment) (ax : Name) : Bool :=
+  let parts := ax.toString.splitOn "._native.bv_decide.ax_"
+  if parts.length != 2 then
+    false
+  else
+    let parentStr := parts[0]!
+    let parentExists := env.contains parentStr.toName
+    let validType :=
+      match env.find? ax with
+      | some (.axiomInfo val) =>
+        match val.type with
+        | .app (.app (.app (.const ``Eq _) (.const ``Bool _)) lhs) (.const ``Bool.true _) =>
+          lhs.isAppOf ``Std.Tactic.BVDecide.Reflect.verifyBVExpr
+        | _ => false
+      | _ => false
+    parentExists && validType
+
+private def isAllowedAxiom (env : Environment) (ax : Name) : Bool :=
   ax == ``propext ||
   ax == ``Classical.choice ||
   ax == ``Quot.sound ||
-  isBvDecideAxiom ax
+  isBvDecideAxiom env ax
 
--- Compile-time axiom and `sorry` audit over every declaration in `HackCpuFormal.*`.
--- Fails the build if any declaration depends on `sorryAx` or any user-defined / non-allowlisted axiom.
+-- Compile-time axiom and `sorry` audit over every declaration defined in any
+-- `HackCpuFormal` module (including `HackCpuFormal.Main`, private declarations,
+-- and declarations outside the `HackCpuFormal` namespace).
 #eval show CoreM Unit from do
   let env ← getEnv
   let mut violations : Array String := #[]
   let mut stdOnlyCount : Nat := 0
   let mut bvDecideCount : Nat := 0
   let names : Array Name := env.constants.fold (init := #[]) fun acc name _ =>
-    if name.getRoot == `HackCpuFormal &&
-       name != ``HackCpuFormal.Audit.isBvDecideAxiom &&
-       name != ``HackCpuFormal.Audit.isAllowedAxiom then
+    if isProjectDecl env name then
       acc.push name
     else
       acc
@@ -32,9 +66,9 @@ private def isAllowedAxiom (ax : Name) : Bool :=
     let axioms ← Lean.collectAxioms name
     let mut usesBvDecide := false
     for ax in axioms do
-      if !isAllowedAxiom ax then
+      if !isAllowedAxiom env ax then
         violations := violations.push s!"{name} depends on disallowed axiom: {ax}"
-      else if isBvDecideAxiom ax then
+      else if isBvDecideAxiom env ax then
         usesBvDecide := true
     if usesBvDecide then
       bvDecideCount := bvDecideCount + 1
@@ -46,53 +80,99 @@ private def isAllowedAxiom (ax : Name) : Bool :=
     throwError s!"Axiom audit FAILED ({violations.size} violation(s)):\n  {msg}"
   IO.println s!"[audit-axioms] OK: {stdOnlyCount} decls (std axioms only), {bvDecideCount} decls (+bv_decide native), 0 sorryAx, 0 disallowed axioms."
 
--- Verify that every theorem/definition identifier referenced in README.md exists in the Lean environment.
-private def readmeIdentifiers : List Name := [
-  `HackCpuFormal.Hack.alu_comp_correct,
-  `HackCpuFormal.Hack.alu_flags_trichotomy,
-  `HackCpuFormal.Hack.Instr.decode?_encode,
-  `HackCpuFormal.Hack.RomFits15Bit,
-  `HackCpuFormal.Hack.fetchRom_eq_pin_when_in_15bit,
-  `HackCpuFormal.Rv32i.rv32iAlu_unused_zero,
-  `HackCpuFormal.Rv32i.evalBranch_spec,
-  `HackCpuFormal.Rv32i.store_load_roundtrip_sb,
-  `HackCpuFormal.Rv32i.store_load_roundtrip_sh,
-  `HackCpuFormal.Rv32i.store_load_roundtrip_sw,
-  `HackCpuFormal.Rv32i.RegFile.read_zero,
-  `HackCpuFormal.Rv32i.RegFile.write_zero,
-  `HackCpuFormal.Rv32i.RegFile.read_write_self,
-  `HackCpuFormal.Rv32i.RegFile.read_write_ne,
-  `HackCpuFormal.Rv32i.writeCsr_readCsr_id,
-  `HackCpuFormal.Rv32i.stepCsrs_set_clear_zero_noop,
-  `HackCpuFormal.Rv32i.pendingIrqCause?_masked_and_prioritized,
-  `HackCpuFormal.Rv32i.irq_preempts_without_side_effects,
-  `HackCpuFormal.Rv32i.step_jalr_same_rd_rs1,
-  `HackCpuFormal.Rv32i.step_csrrw_atomic_swap_mscratch,
-  `HackCpuFormal.Unified.translateHack_comp_sound,
-  `HackCpuFormal.Unified.translateHack_standard_c_sound,
-  `HackCpuFormal.Unified.unified_rv32i_step_bisim,
-  `HackCpuFormal.Unified.unified_runs_rv32i_rom_identically,
-  `HackCpuFormal.Unified.unified_hack_step_bisim,
-  `HackCpuFormal.Unified.unified_runs_hack_rom_identically,
-  `HackCpuFormal.Unified.projHackState,
-  `HackCpuFormal.Unified.HackPcAligned,
-  `HackCpuFormal.Unified.isHackEntryWord,
-  `HackCpuFormal.Unified.rv32i_instr_boots_rv32i,
-  `HackCpuFormal.Unified.hack_crt0_16384_boots_hack,
-  `HackCpuFormal.Unified.modeDet_multi_step_persistence,
-  `HackCpuFormal.Unified.unified_hack_mode_isolation,
-  `HackCpuFormal.Unified.hackWordToByteAddr,
-  `HackCpuFormal.Unified.projectHackRamFromUnifiedMem,
-  `HackCpuFormal.Unified.projectHackRam_write_eq,
-  `HackCpuFormal.Unified.unified_reset_state_erasure
+private def extractBackticks (s : String) : List String :=
+  let parts := s.splitOn "`"
+  let rec go (xs : List String) (isInside : Bool) (acc : List String) : List String :=
+    match xs with
+    | [] => acc.reverse
+    | x :: rest =>
+      if isInside then
+        go rest false (x :: acc)
+      else
+        go rest true acc
+  go parts false []
+
+private def resolveLeanIdent (env : Environment) (tok : String) : Option Name :=
+  let candidates : List String := [
+    tok,
+    s!"HackCpuFormal.{tok}",
+    s!"HackCpuFormal.Hack.{tok}",
+    s!"HackCpuFormal.Rv32i.{tok}",
+    s!"HackCpuFormal.Rv32i.RegFile.{tok}",
+    s!"HackCpuFormal.Unified.{tok}"
+  ]
+  candidates.findSome? fun s =>
+    let n := s.toName
+    if env.contains n then some n else none
+
+private def isIdentChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '.' || c == '?'
+
+private def looksLikeLeanIdent (tok : String) : Bool :=
+  if tok.isEmpty then false
+  else if tok.any (fun c => !isIdentChar c) then false
+  else if tok.startsWith "." || tok.endsWith "." then false
+  else if tok.startsWith "0x" || tok.startsWith "0b" then false
+  else if tok.endsWith ".vhd" || tok.endsWith ".lean" || tok.endsWith ".vec" ||
+          tok.endsWith ".py" || tok.endsWith ".md" || tok.endsWith ".toml" then false
+  else if tok.all (fun c => c.isDigit) then false
+  else true
+
+-- Non-Lean hardware/ISA/tooling terms that legitimately appear in backticks
+-- inside the formal specification sections of README.md.
+private def nonLeanTerms : List String := [
+  "A", "D", "PC", "pc", "x0", "x1", "x2", "x3..x31", "a15", "w16", "rd", "rs1",
+  "zr", "ng", "comp", "writeM", "memWrite", "mem_wstrb", "data_addr", "reset",
+  "false", "true", "none", "wdata", "wstrb", "pcReg", "pcReg.toNat", "rom.length",
+  "rv.pc", "hack_pc", "wordIndex",
+  "ROM", "RAM", "Zicsr", "funct3", "funct7", "MIE", "MPIE", "MODE", "MPP", "WARL",
+  "IALIGN", "mstatus", "mstatus.MIE", "mepc", "mcause", "misa", "mip", "mie",
+  "mtvec", "mscratch", "mtval",
+  "MRET", "ECALL", "EBREAK", "CSRRS", "CSRRC", "CSRRW", "JALR", "SW", "MUL",
+  "JGT", "JEQ", "JGE", "JLT", "JNE", "JLE", "JMP", "ALU_ADD",
+  "BitVec", "bv_decide", "sorry", "sorryAx", "propext", "Classical.choice", "Quot.sound",
+  "Std.Tactic.BVDecide", "Lean.collectAxioms", "m2h", "crt0", "has",
+  "unified_cpu", "unified_cpu_diff_tb", "encR", "encFence",
+  "hack_cpu", "hack_tools", "HackCpuFormal", "Hack", "Rv32i", "Unified", "csrs"
 ]
 
+private def sliceBetween (content startMarker endMarker : String) : String :=
+  match content.splitOn startMarker with
+  | _ :: afterStart :: _ =>
+    match afterStart.splitOn endMarker with
+    | body :: _ => body
+    | [] => ""
+  | _ => ""
+
+-- Dynamically parse `../README.md` and verify that every Lean identifier
+-- referenced in the formal specification sections exists in the Lean environment.
 #eval show CoreM Unit from do
   let env ← getEnv
-  let missing := readmeIdentifiers.filter fun n => !env.contains n
-  if !missing.isEmpty then
-    let msg := String.intercalate "\n  " (missing.map toString)
-    throwError s!"README identifier check FAILED ({missing.length} missing):\n  {msg}"
-  IO.println s!"[audit-readme] OK: all {readmeIdentifiers.length} identifiers documented in README.md exist."
+  let readmePath : System.FilePath := "../README.md"
+  let content ← IO.FS.readFile readmePath
+  let section1 := sliceBetween content "#### Unified Hack-Mode Addressing" "### 2. Standalone 16-Bit Hack CPU Core"
+  let section2 := sliceBetween content "## Formal Specification & Verification with Lean 4" "### 3. Boundary with VHDL Implementation"
+  let combined := section1 ++ "\n" ++ section2
+  if combined.trimAscii.isEmpty then
+    throwError "README identifier check FAILED: could not locate formal specification sections in ../README.md"
+  let tokens := (extractBackticks combined).filter looksLikeLeanIdent
+  let mut matched : Array Name := #[]
+  let mut unknown : Array String := #[]
+  for tok in tokens do
+    if nonLeanTerms.contains tok then
+      continue
+    match resolveLeanIdent env tok with
+    | some n =>
+      if !matched.contains n then
+        matched := matched.push n
+    | none =>
+      if !unknown.contains tok then
+        unknown := unknown.push tok
+  if !unknown.isEmpty then
+    let msg := String.intercalate "\n  " unknown.toList
+    throwError s!"README identifier check FAILED ({unknown.size} unresolved identifier(s) in ../README.md):\n  {msg}"
+  if matched.size < 30 then
+    throwError s!"README identifier check FAILED: expected >= 30 resolved Lean identifiers, found only {matched.size}"
+  IO.println s!"[audit-readme] OK: all {matched.size} Lean identifiers extracted from ../README.md exist."
 
 end HackCpuFormal.Audit
