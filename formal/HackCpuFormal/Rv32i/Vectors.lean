@@ -223,11 +223,31 @@ def genCpuTrace : List String := Id.run do
   for (f7, f3) in rSpecs do
     inputs := push false (encR f7 2#5 1#5 f3 11#5) 0#32 false false false inputs
     inputs := observe 11#5 inputs
-  -- Non-RV32I funct7 (e.g. M-extension MUL funct7=0000001) and reserved SYSTEM funct3=100 must NOT write rd
+  -- Non-RV32I funct7 (e.g. M-extension MUL funct7=0000001) and reserved encodings must be strict NOPs (RE-02/RE-03)
   inputs := push false (encR 0b0000001#7 2#5 1#5 FUNCT3_ADD_SUB 11#5) 0#32 false false false inputs
   inputs := observe 11#5 inputs
-  inputs := push false (encCsr CSR_MSCRATCH 1#5 0b100#3 11#5) 0#32 false false false inputs
+  -- Read non-zero CSR_MISA (0x40000100) with reserved funct3=100: x11 must NOT become 0x40000100
+  inputs := push false (encCsr CSR_MISA 1#5 0b100#3 11#5) 0#32 false false false inputs
   inputs := observe 11#5 inputs
+  -- Invalid I-type shifts (SLLI funct7=0x20/0x01, SRLI funct7=0x01)
+  inputs := push false (encI 0x401#12 1#5 FUNCT3_SLL 11#5 OPCODE_I_TYPE) 0#32 false false false inputs
+  inputs := observe 11#5 inputs
+  inputs := push false (encI 0x021#12 1#5 FUNCT3_SRL_SRA 11#5 OPCODE_I_TYPE) 0#32 false false false inputs
+  inputs := observe 11#5 inputs
+  -- Invalid LOAD funct3 (011, 110, 111) with non-zero dataIn
+  for lf3 in [0b011#3, 0b110#3, 0b111#3] do
+    inputs := push false (encI 0#12 0#5 lf3 11#5 OPCODE_LOAD) 0xDEADBEEF#32 false false false inputs
+    inputs := observe 11#5 inputs
+  -- Invalid JALR funct3=001 and invalid BRANCH funct3=010/011
+  inputs := push false (encI 0x010#12 0#5 0b001#3 11#5 OPCODE_JALR) 0#32 false false false inputs
+  inputs := observe 11#5 inputs
+  inputs := push false (encB 0x010#13 1#5 1#5 0b010#3) 0#32 false false false inputs
+  inputs := push false (encB 0x010#13 1#5 1#5 0b011#3) 0#32 false false false inputs
+  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd/rs1, and unknown PRIV imm=0x102)
+  inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
+  inputs := push false (encCsr 0x001#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs
+  inputs := push false (encCsr 0x302#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
+  inputs := push false (encCsr 0x102#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
 
   -- 5. Sub-word Loads (LB, LBU, LH, LHU, LW) and Sub-word Stores (SB, SH, SW) across byte offsets 0..3
   -- Include both positive and negative byte-0 values to verify sign extension on LB at offset 0.
@@ -313,62 +333,84 @@ def genCpuTrace : List String := Id.run do
   inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 20#5) 0#32 false false false inputs
   inputs := observe 20#5 inputs
 
-  -- 9. Seeded random RV32I+Zicsr+IRQ full-ISA stress sequence (4,000 cycles, independent f3 & imm)
+  -- 9. Seeded random RV32I+Zicsr+IRQ full-ISA stress sequence (4,000 cycles, independent f3 & imm,
+  --    periodic MIE/mie re-enable for RE-01 interrupt preemption coverage, and ~1/13 reserved-encoding fuzzing for RE-03)
   let csrAddrs : List (BitVec 12) :=
     [CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MIP]
+  let validOpcodes : List (BitVec 7) :=
+    [OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD, OPCODE_STORE, OPCODE_BRANCH,
+     OPCODE_JAL, OPCODE_JALR, OPCODE_LUI, OPCODE_AUIPC, OPCODE_SYSTEM, 0b0001111#7]
   let mut g := Prng.init 0x321C9001
   for idx in [:4000] do
-    let (kind, g1) := g.nextNat 12
+    let (kind, g1) := g.nextNat 13
     let (r1n, g2) := g1.nextNat 32
     let (r2n, g3) := g2.nextNat 32
     let (rdn, g4) := g3.nextNat 32
     let (f3n, g5) := g4.nextNat 8
     let (immW, g6) := g5.nextBv32
     let (dataIn, g7) := g6.nextBv32
-    let (irqBits, g8) := g7.nextNat 32
+    let (irqBits, g8) := g7.nextNat 12
     g := g8
-    let r1 := BitVec.ofNat 5 r1n
-    let r2 := BitVec.ofNat 5 r2n
-    let rd := BitVec.ofNat 5 rdn
-    let f3 := BitVec.ofNat 3 f3n
-    let inst : BitVec 32 :=
-      match kind with
-      | 0 =>
-        let imm12 := if f3 == FUNCT3_SRL_SRA && (immW.toNat % 2 == 1)
-                     then (immW.truncate 12) ||| 0x400#12
-                     else (immW.truncate 12) &&& 0xBFF#12
-        encI imm12 r1 f3 rd OPCODE_I_TYPE
-      | 1 => encR (if (immW.toNat &&& 1) == 1 then 0b0100000#7 else 0#7) r2 r1 f3 rd
-      | 2 =>
-        let lf3 := match f3n % 5 with
-                   | 0 => 0b000#3 | 1 => 0b001#3 | 2 => 0b010#3 | 3 => 0b100#3 | _ => 0b101#3
-        encI (immW.truncate 12) r1 lf3 rd OPCODE_LOAD
-      | 3 => encS (immW.truncate 12) r2 r1 (BitVec.ofNat 3 (f3n % 3))
-      | 4 =>
-        let bf3 := match f3n % 6 with
-                   | 0 => FUNCT3_BEQ | 1 => FUNCT3_BNE | 2 => FUNCT3_BLT
-                   | 3 => FUNCT3_BGE | 4 => FUNCT3_BLTU | _ => FUNCT3_BGEU
-        encB ((immW.truncate 13) &&& 0x1FFE#13) r2 r1 bf3
-      | 5 => encU (immW.truncate 20) rd OPCODE_LUI
-      | 6 => encU (immW.truncate 20) rd OPCODE_AUIPC
-      | 7 => encJ ((immW.truncate 21) &&& 0x1FFFFE#21) rd
-      | 8 => encI (immW.truncate 12) r1 0b000#3 rd OPCODE_JALR
-      | 9 =>
-        let cAddr := csrAddrs.getD (immW.toNat % csrAddrs.length) CSR_MSCRATCH
-        let cf3 := match f3n % 6 with
-                   | 0 => FUNCT3_CSRRW | 1 => FUNCT3_CSRRS | 2 => FUNCT3_CSRRC
-                   | 3 => FUNCT3_CSRRWI | 4 => FUNCT3_CSRRSI | _ => FUNCT3_CSRRCI
-        encCsr cAddr r1 cf3 rd
-      | 10 =>
-        let pImm := match f3n % 3 with
-                    | 0 => 0x000#12 | 1 => 0x001#12 | _ => 0x302#12
-        encCsr pImm 0#5 FUNCT3_PRIV 0#5
-      | _ => encFence
     let rst := (idx % 500 == 499)
-    let tIrq := (irqBits == 1) || (irqBits == 4)
-    let eIrq := (irqBits == 2) || (irqBits == 4)
-    let sIrq := (irqBits == 3) || (irqBits == 4)
-    inputs := push rst inst dataIn tIrq eIrq sIrq inputs
+    let sub64 := idx % 64
+    let sub16 := idx % 16
+    if rst then
+      inputs := push true (encS 0#12 1#5 0#5 0b010#3) dataIn false false false inputs
+    else if sub64 == 0 then
+      inputs := push false (encU 0x00001#20 9#5 OPCODE_LUI) dataIn false false false inputs -- x9 = 0x1000
+    else if sub64 == 1 then
+      inputs := push false (encCsr CSR_MTVEC 9#5 FUNCT3_CSRRW 0#5) dataIn false false false inputs -- mtvec = 0x1000
+    else if sub64 == 2 then
+      inputs := push false (encI 0x888#12 9#5 FUNCT3_ADD_SUB 9#5 OPCODE_I_TYPE) dataIn false false false inputs -- x9 = 0x888
+    else if sub64 == 3 then
+      inputs := push false (encCsr CSR_MIE 9#5 FUNCT3_CSRRS 0#5) dataIn false false false inputs -- mie |= MEIE|MTIE|MSIE
+    else if sub16 == 4 then
+      inputs := push false (encCsr CSR_MSTATUS 0x08#5 FUNCT3_CSRRSI 0#5) dataIn false false false inputs -- mstatus.MIE = 1
+    else
+      let r1 := BitVec.ofNat 5 r1n
+      let r2 := BitVec.ofNat 5 r2n
+      let rd := BitVec.ofNat 5 rdn
+      let f3 := BitVec.ofNat 3 f3n
+      let inst : BitVec 32 :=
+        match kind with
+        | 0 =>
+          let imm12 := if f3 == FUNCT3_SRL_SRA && (immW.toNat % 2 == 1)
+                       then (immW.truncate 12) ||| 0x400#12
+                       else (immW.truncate 12) &&& 0xBFF#12
+          encI imm12 r1 f3 rd OPCODE_I_TYPE
+        | 1 => encR (if (immW.toNat &&& 1) == 1 then 0b0100000#7 else 0#7) r2 r1 f3 rd
+        | 2 =>
+          let lf3 := match f3n % 5 with
+                     | 0 => 0b000#3 | 1 => 0b001#3 | 2 => 0b010#3 | 3 => 0b100#3 | _ => 0b101#3
+          encI (immW.truncate 12) r1 lf3 rd OPCODE_LOAD
+        | 3 => encS (immW.truncate 12) r2 r1 (BitVec.ofNat 3 (f3n % 3))
+        | 4 =>
+          let bf3 := match f3n % 6 with
+                     | 0 => FUNCT3_BEQ | 1 => FUNCT3_BNE | 2 => FUNCT3_BLT
+                     | 3 => FUNCT3_BGE | 4 => FUNCT3_BLTU | _ => FUNCT3_BGEU
+          encB ((immW.truncate 13) &&& 0x1FFE#13) r2 r1 bf3
+        | 5 => encU (immW.truncate 20) rd OPCODE_LUI
+        | 6 => encU (immW.truncate 20) rd OPCODE_AUIPC
+        | 7 => encJ ((immW.truncate 21) &&& 0x1FFFFE#21) rd
+        | 8 => encI (immW.truncate 12) r1 0b000#3 rd OPCODE_JALR
+        | 9 =>
+          let cAddr := csrAddrs.getD (immW.toNat % csrAddrs.length) CSR_MSCRATCH
+          let cf3 := match f3n % 6 with
+                     | 0 => FUNCT3_CSRRW | 1 => FUNCT3_CSRRS | 2 => FUNCT3_CSRRC
+                     | 3 => FUNCT3_CSRRWI | 4 => FUNCT3_CSRRSI | _ => FUNCT3_CSRRCI
+          encCsr cAddr r1 cf3 rd
+        | 10 =>
+          let pImm := match f3n % 3 with
+                      | 0 => 0x000#12 | 1 => 0x001#12 | _ => 0x302#12
+          encCsr pImm 0#5 FUNCT3_PRIV 0#5
+        | 11 => encFence
+        | _ => -- Valid opcode + random upper 25 bits (fuzzes reserved funct3/funct7/PRIV encodings)
+          let op := validOpcodes.getD (r1n % validOpcodes.length) OPCODE_R_TYPE
+          (immW.extractLsb' 7 25) ++ op
+      let tIrq := (irqBits == 1) || (irqBits == 4)
+      let eIrq := (irqBits == 2) || (irqBits == 4)
+      let sIrq := (irqBits == 3) || (irqBits == 4)
+      inputs := push false inst dataIn tIrq eIrq sIrq inputs
 
   let mut st : Rv32iState := {}
   let mut lines : Array String := #[]
