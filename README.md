@@ -41,7 +41,7 @@ hack_cpu/
 │       │   └── Vectors.lean        # Golden vector oracle for hack_alu, hack_decode & hack_cpu
 │       ├── Rv32i/
 │       │   ├── Alu.lean            # Algebraic 12-variant AluOp ADT & 32-bit ALU theorems
-│       │   ├── Decode.lean         # All 46 RV32I+Zicsr+M-Trap Instr AST & encoder/decoder roundtrips
+│       │   ├── Decode.lean         # All 47 RV32I+Zicsr+M-Trap Instr AST & encoder/decoder roundtrips
 │       │   ├── Csrs.lean           # CsrId, TrapCause, MEI>MSI>MTI masked priority & CSR/Trap transitions
 │       │   ├── Cpu.lean            # Total RegFile (x0=0), 4-bit memWstrb, sub-word RAM & Rv32i.Machine
 │       │   └── Vectors.lean        # Golden vector oracle for rv32i_alu, rv32i_decode, rv32i_csrs & rv32i_cpu
@@ -70,7 +70,7 @@ Integrates a 32-bit RISC-V execution engine (32-bit ALU, 32x32-bit Register File
 #### Unified Hack-Mode Addressing & Boot-Entry Contract
 - **Byte-Addressed Program Counter (`rv.pc = 2 * hack_pc`)**: In `.hack` mode, the 32-bit byte-addressed `pc` maintains 2-byte alignment (`pc[0] = 0`). Sequential instructions advance `pc` by `+2`, and taken Hack jumps (`JGT`, `JEQ`, `JGE`, `JLT`, `JNE`, `JLE`, `JMP`) load `((A[15:0]).zeroExtend 32) <<< 1` (`2 * A`), so the 15-bit Hack word address is always `(pc >>> 1)[14:0]`.
 - **16-Bit Memory Write Strobe**: Hack memory writes (`writeM = true`) assert `mem_wstrb = "0011"` (lower 16-bit halfword at `addressM = A[14:0]`), while read cycles deassert `mem_wstrb = "0000"`.
-- **Boot-Entry Contract (`isHackEntryWord`)**: Any 16-bit Hack entry word at `PC = 0` whose low 7 bits do not collide with the 10 executable 32-bit RISC-V base opcodes (`isHackEntryWord w16 = true`) deterministically boots into `.hack` mode. This includes `@16384` (`0x4000`, the standard `m2h` `crt0` stack-init instruction), `@256` (`0x0100`), `@15` (`0x000F`), `@0`, and `0;JMP` (`0xEA87`).
+- **Boot-Entry Contract (`isHackEntryWord`)**: Any 16-bit Hack entry word at `PC = 0` whose low 7 bits do not collide with the 10 executable 32-bit RISC-V base opcodes (`isHackEntryWord w16 = true`) deterministically boots into `.hack` mode. Quantitatively, **2,560 out of 32,768 Hack A-instructions** (e.g., `@19`) and **2,736 valid Hack instructions overall** collide with RV32I opcodes and boot into `.rv32i` mode; standard entry words such as `@16384` (`0x4000`, the `m2h` `crt0` stack-init instruction), `@256` (`0x0100`), `@15` (`0x000F`), `@0`, and `0;JMP` (`0xEA87`) satisfy `isHackEntryWord`.
 
 ### 2. Standalone 16-Bit Hack CPU Core (`rtl/hack/`)
 - `alu.vhd`: 16-bit Nand2Tetris Hack ALU (`zx`, `nx`, `zy`, `ny`, `f`, `no`, `zr`, `ng`).
@@ -97,26 +97,27 @@ closing the entire specification chain mathematically in Lean 4 while binding ev
 
 ### 1. Layer Responsibilities & Structure
 - **`Hack/` (`Alu.lean`, `Decode.lean`, `Cpu.lean`)**: Algebraic specification of the 16-bit Hack ISA (`Comp`, `AluCtrl`, `DestMask`, `JumpCond`, `Instr`), wire-level `decode`/`evalComb`/`step`, and a closed whole-machine semantics `Hack.Machine` (`Rom`, `Ram`, `stepMachine`, `runMachine`).
-- **`Rv32i/` (`Alu.lean`, `Decode.lean`, `Csrs.lean`, `Cpu.lean`)**: Algebraic specification of the 32-bit RV32I + Zicsr + Machine-Trap architecture (`AluOp`, all 46 instructions in `Instr`, `CsrId`, `TrapCause`, structural $x0 = 0$ `RegFile`, 4-bit byte-strobed sub-word memory `steerStore`/`storeWstrb`/`applyByteStrobe`/`extractLoad`), and a closed whole-machine semantics `Rv32i.Machine` (`Rom`, `Mem`, `stepMachine`, `runMachine`).
+- **`Rv32i/` (`Alu.lean`, `Decode.lean`, `Csrs.lean`, `Cpu.lean`)**: Algebraic specification of the 32-bit RV32I + Zicsr + Machine-Trap architecture (`AluOp`, all 47 instructions in `Instr`, `CsrId`, `TrapCause`, structural $x0 = 0$ `RegFile`, 4-bit byte-strobed sub-word memory `steerStore`/`storeWstrb`/`applyByteStrobe`/`extractLoad`), and a closed whole-machine semantics `Rv32i.Machine` (`Rom`, `Mem`, `stepMachine`, `runMachine`).
 - **`Unified/` (`ModeDetector.lean`, `Cpu.lean`, `Refinement.lean`)**: Integrated dual-ISA specification (`ExecMode`, reachable-only `ModeDetState`, 32-bit `HackMicroOp` translation `translateHack` & `evalHackMicroOp`, `Unified.Machine`) and machine-checked refinement / bisimulation theorems against standalone `Hack` and `Rv32i`.
-- **`Common/Prng.lean` & `*/Vectors.lean` (`Main.lean`)**: Deterministic golden-vector oracle layer executing the proven Lean 4 specification functions to emit `.vec` traces for all 9 RTL verification targets.
+- **`Audit.lean`, `Common/Prng.lean` & `*/Vectors.lean` (`Main.lean`)**: Compile-time axiom/`sorry`/README-identifier audit and deterministic golden-vector oracle layer emitting `.vec` traces (with `V1 <count>` headers) for all 9 RTL verification targets.
 
-### 2. Mathematically Guaranteed Scope (Zero-`sorry` / Zero-`axiom` Proofs)
+### 2. Mathematically Guaranteed Scope (Zero-`sorry`, No User-Defined Axioms)
+All proofs contain **zero `sorry`** and **zero user-defined axioms**, enforced at build time by `Audit.lean` (`Lean.collectAxioms`) and `-DwarningAsError=true`. Theorems proved via `bv_decide` rely on Lean 4's standard axioms (`propext`, `Classical.choice`, `Quot.sound`) plus `bv_decide`'s native SAT certificate checker axioms (`_native.bv_decide.ax_*`), so the TCB is the Lean 4 kernel + `bv_decide` native checker + Lean compiler.
 - **ALU, Decode/Encode & Sub-Word Memory Soundness**:
   - Bijection between 6-bit Hack control words and `AluCtrl`, closed-form arithmetic correctness of all 18 Hack `Comp` variants (`alu_comp_correct`), flag trichotomy (`alu_flags_trichotomy`), and equivalence of all 8 `JumpCond` variants with signed 16-bit relational comparisons.
-  - Encoder/decoder roundtrip identity and bitfield partition theorems for Hack (`Instr.decode?_encode`) and all 46 RV32I + Zicsr + M-Trap instructions (`encR..encFence`, immediate alignment & sign-extension).
+  - Encoder/decoder roundtrip identity and bitfield partition theorems for Hack (`Instr.decode?_encode`) and all 47 RV32I + Zicsr + M-Trap instructions (`encR`..`encFence`, immediate alignment & sign-extension).
   - RV32I 32-bit ALU operations, 5-bit shift amount masking, unused opcode zero default (`rv32iAlu_unused_zero`), and all 6 branch comparisons (`evalBranch_spec`).
-  - Sub-word Store-to-Load roundtrip theorems (`store_load_roundtrip_sb_signed`, `store_load_roundtrip_sb_unsigned`, `store_load_roundtrip_sh_signed`, `store_load_roundtrip_sh_unsigned`, `store_load_roundtrip_sw`) and untouched byte-lane preservation across all byte alignments.
+  - Sub-word Store-to-Load roundtrip theorems (`store_load_roundtrip_sb`, `store_load_roundtrip_sh`, `store_load_roundtrip_sw`) and untouched byte-lane preservation across all byte alignments.
 - **CSR, Trap & Interrupt Priority Specification**:
-  - Structural $x0 = 0$ register file invariance (`read_zero`, `write_zero_noop`, `read_write_same`, `read_write_ne`).
-  - Read-after-write roundtrips across all writable CSRs (`writeCsr_readCsr_id`), `misa`/`mip`/unmapped read-only preservation, `CSRRS`/`CSRRC` with `wdata = 0` state preservation, trap entry / `MRET` `mstatus.MIE` $\leftrightarrow$ `MPIE` stack transitions, `MEI (11) > MSI (3) > MTI (7)` priority strictly over masked `mie &&& mip` (`masked_irq_never_selected`, `mei_highest_priority`, `msi_over_mti_priority`), and asynchronous interrupt preemption without architectural side effects (`irq_preempts_without_side_effects`).
+  - Structural $x0 = 0$ register file invariance (`read_zero`, `write_zero`, `read_write_self`, `read_write_ne`).
+  - Read-after-write roundtrips across all writable CSRs (`writeCsr_readCsr_id`), `misa`/`mip`/unmapped read-only preservation, `CSRRS`/`CSRRC` with `wdata = 0` state preservation (`stepCsrs_set_clear_zero_noop`), trap entry / `MRET` `mstatus.MIE` $\leftrightarrow$ `MPIE` stack transitions, `MEI (11) > MSI (3) > MTI (7)` priority strictly over masked `mie &&& mip` (`pendingIrqCause?_masked_and_prioritized`), and asynchronous interrupt preemption without architectural side effects (`irq_preempts_without_side_effects`).
   - Same-register hazard theorems (`step_jalr_same_rd_rs1` for `JALR rd, rs1` with `rd = rs1`, and `step_csrrw_atomic_swap_mscratch` for `CSRRW rd, csr, rs1` with `rd = rs1`).
 - **Unified Refinement, Bisimulation & Mode Isolation**:
   - **Micro-Op Translation Soundness (`translateHack_comp_sound`, `translateHack_standard_c_sound`)**: For every 16-bit operand pair $(D, Y)$ and every one of the 18 standard Hack `Comp` variants, executing the translated micro-op on the 32-bit `rv32iAlu` produces the exact 32-bit sign-extension of the 16-bit `Hack.alu` output and identical `zr`/`ng` flags.
   - **Single-Step & Whole-Program Bisimulation**:
-    - `unified_rv32i_step_bisim` & `unified_runs_rv32i_rom_identically`: In `.rv32i` mode, `Unified` is step-by-step and whole-program (`ROM + RAM`) bisimilar to standalone `Rv32i`.
-    - `unified_hack_step_bisim` & `unified_runs_hack_rom_identically`: In `.hack` mode, `Unified` is step-by-step and whole-program (`ROM + RAM`) bisimilar to standalone `Hack` under `projHackState` (`A = x1[15:0]`, `D = x2[15:0]`, `PC = (pc >>> 1)[15:0]`) and 2-byte PC alignment (`HackPcAligned`).
-  - **Mode Detector Persistence, Non-Interference & Reset State Erasure**: Once latched on cycle 0 (`rv32i_instr_boots_rv32i`, `hack_crt0_16384_boots_hack`), the execution mode persists across arbitrary instruction streams (`stepModeDetN_latched_invariant`). While in `.hack` mode, `x0`, upper registers `x3..x31`, and `csrs` are never modified and external interrupt pins have zero effect (`unified_hack_mode_isolation`). Asserting `reset = true` erases the mode latch and all architectural state (`unified_reset_state_erasure`), preventing cross-mode state leakage.
+    - `unified_rv32i_step_bisim` & `unified_runs_rv32i_rom_identically`: Model-level composition consistency proving that once `.rv32i` mode is latched, `Unified` steps identically to standalone `Rv32i` (RTL shared-datapath equivalence is bound separately via the 10k+ cycle `unified_cpu_diff_tb` trace).
+    - `unified_hack_step_bisim` & `unified_runs_hack_rom_identically`: In `.hack` mode (for standard 18 `Comp` instructions with `reset = false`), `Unified` is step-by-step and whole-program (`ROM + RAM`) bisimilar to standalone `Hack` under `projHackState` (`A = x1[15:0]`, `D = x2[15:0]`, `PC = (pc >>> 1)[15:0]`) and 2-byte PC alignment (`HackPcAligned`).
+  - **Mode Detector Persistence, Non-Interference & Reset State Erasure**: Once latched on cycle 0 (`rv32i_instr_boots_rv32i`, `hack_crt0_16384_boots_hack`), the execution mode persists across arbitrary instruction streams (`modeDet_multi_step_persistence`). While in `.hack` mode, `x0`, upper registers `x3..x31`, and `csrs` are never modified and external interrupt pins have zero effect (`unified_hack_mode_isolation`). Asserting `reset = true` erases the mode latch and all architectural state (`unified_reset_state_erasure`), preventing cross-mode state leakage.
 
 ### 3. Boundary with VHDL Implementation (Model-RTL Differential Verification)
 The proven Lean 4 models compile to a native binary (`./formal/.lake/build/bin/gen-vectors`) that generates 9 deterministic `.vec` files combining boundary values, exhaustive instruction/control sweeps, hazard corner cases, and seeded pseudo-random execution traces. Nine GHDL VHDL-2008 differential testbenches in `testbench/formal/*_diff_tb.vhd` replay these vectors cycle-by-cycle against the RTL entities and assert exact pin-for-pin output equality:
@@ -201,7 +202,7 @@ make test-rv32i            # Test Standalone RISC-V 32-bit CPU Core
 Requires [Lean 4 (`elan`)](https://lean-lang.org/) matching `formal/lean-toolchain` and `ghdl`:
 
 ```bash
-make formal-build           # Check all Lean 4 ISA & refinement proofs (zero sorry/axiom) and build gen-vectors
+make formal-build           # Check all Lean 4 proofs, run axiom/sorry & README identifier audit, build gen-vectors
 make formal-gen             # Generate all 9 golden vector files in build_formal/*.vec
 make test-formal-hack       # Run Hack 16-bit ALU, Decode & CPU differential tests against RTL
 make test-formal-rv32i-unit # Run RV32I ALU, Decode & CSRs unit differential tests against RTL

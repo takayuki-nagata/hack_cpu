@@ -42,8 +42,9 @@ jobs:
           path: |
             ~/.elan
             formal/.lake/build
-          key: ${{ runner.os }}-lean4-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}
+          key: ${{ runner.os }}-lean4-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/HackCpuFormal.lean', 'formal/HackCpuFormal/**/*.lean') }}
           restore-keys: |
+            ${{ runner.os }}-lean4-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
             ${{ runner.os }}-lean4-
 
       - name: Install Elan (Lean 4) and GHDL
@@ -55,11 +56,5 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ghdl make
 
-      - name: Verify Lean 4 Formal Proofs & Build Vector Generator
-        run: make formal-build
-
-      - name: Generate Golden Test Vectors from Proven Lean 4 Models
-        run: make formal-gen
-
-      - name: Run All Model-RTL Differential Tests (Hack, RV32I, Unified)
+      - name: Verify Lean 4 Proofs, Axiom Audit, Generate Vectors, and Run Differential Tests
         run: make test-formal
