@@ -329,33 +329,25 @@ def applyByteStrobe (oldWord wdata : BitVec 32) (wstrb : BitVec 4) : BitVec 32 :
 
 /-! ### Cycle-Accurate Operational Semantics -/
 
+/-- Shared ALU control decoder for RV32I R-type and I-type integer instructions. -/
+def selectAluCtrl (funct3 : BitVec 3) (altBit : Bool) (allowSub : Bool) : BitVec 4 :=
+  if funct3 == FUNCT3_ADD_SUB then (if allowSub && altBit then ALU_SUB else ALU_ADD)
+  else if funct3 == FUNCT3_SLL then ALU_SLL
+  else if funct3 == FUNCT3_SLT then ALU_SLT
+  else if funct3 == FUNCT3_SLTU then ALU_SLTU
+  else if funct3 == FUNCT3_XOR then ALU_XOR
+  else if funct3 == FUNCT3_SRL_SRA then (if altBit then ALU_SRA else ALU_SRL)
+  else if funct3 == FUNCT3_OR then ALU_OR
+  else if funct3 == FUNCT3_AND then ALU_AND
+  else ALU_ADD
+
 /-- ALU operand and control selection per RV32I ISA specification. -/
 def selectAluInputs (dec : DecodedRv32i) (rs1Data rs2Data pc : BitVec 32) :
     BitVec 32 × BitVec 32 × BitVec 4 :=
   if dec.opcode == OPCODE_R_TYPE then
-    let ctrl :=
-      if dec.funct3 == FUNCT3_ADD_SUB then (if dec.funct7.getLsbD 5 then ALU_SUB else ALU_ADD)
-      else if dec.funct3 == FUNCT3_SLL then ALU_SLL
-      else if dec.funct3 == FUNCT3_SLT then ALU_SLT
-      else if dec.funct3 == FUNCT3_SLTU then ALU_SLTU
-      else if dec.funct3 == FUNCT3_XOR then ALU_XOR
-      else if dec.funct3 == FUNCT3_SRL_SRA then (if dec.funct7.getLsbD 5 then ALU_SRA else ALU_SRL)
-      else if dec.funct3 == FUNCT3_OR then ALU_OR
-      else if dec.funct3 == FUNCT3_AND then ALU_AND
-      else ALU_ADD
-    (rs1Data, rs2Data, ctrl)
+    (rs1Data, rs2Data, selectAluCtrl dec.funct3 (dec.funct7.getLsbD 5) true)
   else if dec.opcode == OPCODE_I_TYPE then
-    let ctrl :=
-      if dec.funct3 == FUNCT3_ADD_SUB then ALU_ADD
-      else if dec.funct3 == FUNCT3_SLL then ALU_SLL
-      else if dec.funct3 == FUNCT3_SLT then ALU_SLT
-      else if dec.funct3 == FUNCT3_SLTU then ALU_SLTU
-      else if dec.funct3 == FUNCT3_XOR then ALU_XOR
-      else if dec.funct3 == FUNCT3_SRL_SRA then (if dec.funct7.getLsbD 5 then ALU_SRA else ALU_SRL)
-      else if dec.funct3 == FUNCT3_OR then ALU_OR
-      else if dec.funct3 == FUNCT3_AND then ALU_AND
-      else ALU_ADD
-    (rs1Data, dec.imm, ctrl)
+    (rs1Data, dec.imm, selectAluCtrl dec.funct3 (dec.funct7.getLsbD 5) false)
   else if dec.opcode == OPCODE_LOAD || dec.opcode == OPCODE_STORE || dec.opcode == OPCODE_JALR then
     (rs1Data, dec.imm, ALU_ADD)
   else if dec.opcode == OPCODE_AUIPC then
@@ -721,7 +713,7 @@ theorem step_encode_addi (s : Rv32iState) (rd rs1 : BitVec 5) (imm12 : BitVec 12
   rcases hdec with ⟨hop, hrd, hf3, hrs1, himm, _, _⟩
   simp only [Instr.encode, ImmAluOp.toImm12, ImmAluOp.toFunct3,
              step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, himm]
-  simp [stepCsrs, rv32iAlu, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
+  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
 /-- Per-instruction `step` specification for `ADD rd, rs1, rs2`. -/
@@ -734,7 +726,7 @@ theorem step_encode_add (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVe
   rcases hdec with ⟨hop, hrd, hf3, hrs1, hrs2, hf7⟩
   simp only [Instr.encode, RegAluOp.toFunct7, RegAluOp.toFunct3,
              step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, hrs2, hf7]
-  simp [stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
+  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3, ALU_ADD, FUNCT3_ADD_SUB,
         OPCODE_R_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
 /-- Per-instruction `step` specification for `SUB rd, rs1, rs2`. -/
@@ -747,7 +739,7 @@ theorem step_encode_sub (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVe
   rcases hdec with ⟨hop, hrd, hf3, hrs1, hrs2, hf7⟩
   simp only [Instr.encode, RegAluOp.toFunct7, RegAluOp.toFunct3,
              step, selectAluInputs, evalBranch, hnoirq, hop, hrd, hf3, hrs1, hrs2, hf7]
-  simp [stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3, ALU_SUB, ALU_ADD, FUNCT3_ADD_SUB,
+  simp [selectAluCtrl, stepCsrs, rv32iAlu, isValidRTypeFunct7, isValidCsrFunct3, ALU_SUB, ALU_ADD, FUNCT3_ADD_SUB,
         OPCODE_R_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
 /-- Per-instruction `step` specification for `JAL rd, imm20`. -/

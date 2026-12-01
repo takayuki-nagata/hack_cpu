@@ -147,16 +147,12 @@ def evalHackMicroOp (regs : RegFile) (pc : BitVec 32)
   let pcNext    := if jumpTake then ((regA.truncate 16).zeroExtend 32) <<< 1 else pc + 2#32
   (regA, hackRes32, uop.weMem, aNext, dNext, pcNext)
 
-abbrev evalHackMode := evalHackMicroOp
-
 /-! ### Unified Dual-ISA Processor State, I/O, and Cycle Semantics (`rtl/unified/unified_cpu.vhd`) -/
 
 structure UnifiedState where
   modeDet : ModeDetState := {}
   rv      : Rv32iState   := {}
   deriving Repr, BEq, DecidableEq
-
-abbrev State := UnifiedState
 
 structure UnifiedInput where
   instr    : BitVec 32
@@ -167,8 +163,6 @@ structure UnifiedInput where
   swIrq    : Bool := false
   deriving Repr, BEq, DecidableEq
 
-abbrev Input := UnifiedInput
-
 structure UnifiedOutput where
   pcOut      : BitVec 32
   dataAddr   : BitVec 32
@@ -177,8 +171,6 @@ structure UnifiedOutput where
   memWstrb   : BitVec 4
   activeMode : Bool  -- false (.hack): Hack 16-bit, true (.rv32i): RISC-V 32-bit
   deriving Repr, BEq, DecidableEq
-
-abbrev Output := UnifiedOutput
 
 /-- Project a `UnifiedInput` into a standalone `Rv32iInput`. -/
 def toRv32iInput (inp : UnifiedInput) : Rv32iInput :=

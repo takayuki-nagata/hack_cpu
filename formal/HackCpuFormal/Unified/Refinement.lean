@@ -51,14 +51,15 @@ theorem translateHack_comp_sound (op : Hack.Comp) (regD hackY : BitVec 32)
     (res32.truncate 16 == 0#16) = alu16.zr ∧
     (res32.truncate 16).msb = alu16.ng := by
   revert hc
-  cases op <;>
-  · intro hc
+  cases op <;> (
+    intro hc
     simp only [Comp.toBits] at hc ⊢
     simp [evalCInstrMicroOp32, translateHack, hmsb, hc,
           AluOp.toBits, rv32iAlu, Hack.alu, Hack.AluCtrl.ofBitVec, Hack.AluCtrl.ofBits,
           ALU_ADD, ALU_SUB, ALU_SLL, ALU_SLT, ALU_SLTU, ALU_XOR,
           ALU_SRL, ALU_SRA, ALU_OR, ALU_AND, ALU_COPY_B, ALU_COPY_A]
-    try bv_decide
+  )
+  all_goals bv_decide
 
 /-- Version of `translateHack_comp_sound` parameterized by `isStandardComp (instr16.extractLsb' 6 6) = true`. -/
 theorem translateHack_standard_c_sound (regD hackY : BitVec 32)
