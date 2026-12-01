@@ -36,7 +36,9 @@ def genAluVectors : List String := Id.run do
 def genDecodeVectors : List String := Id.run do
   let mut insts : Array (BitVec 32) := #[]
   let opcodes := [OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LOAD, OPCODE_STORE,
-                  OPCODE_BRANCH, OPCODE_JAL, OPCODE_JALR, OPCODE_LUI, OPCODE_AUIPC, OPCODE_SYSTEM, 0#7]
+                  OPCODE_BRANCH, OPCODE_JAL, OPCODE_JALR, OPCODE_LUI, OPCODE_AUIPC,
+                  OPCODE_SYSTEM, 0b0001111#7, 0#7] -- includes FENCE (MISC-MEM)
+  insts := insts.push encFence
   -- Boundary patterns across all opcodes (sign bit 0/1, all-ones, alternating)
   let upperPatterns : List (BitVec 25) :=
     [0x0000000#25, 0x0000001#25, 0x0FFFFFF#25, 0x1000000#25, 0x1FFFFFF#25, 0x1555555#25, 0x0AAAAAA#25]
@@ -74,7 +76,7 @@ private structure CsrUnitVec where
   trapReturn : Bool := false
 
 /-- Generate cycle-accurate golden vectors for `rtl/rv32i/rv32i_csrs.vhd`.
-    Format: `<rst> <tIrq> <eIrq> <sIrq> <csrOp_bin3> <csrAddr_hex3> <csrWdata_hex8> <trapEntry> <trapCause_hex8> <trapPc_hex8> <trapVal_hex8> <trapRet> <expRdata_hex8> <expIrqPend> <expMtvec_hex8> <expMepc_hex8>` -/
+    Format: `<rst> <tIrq> <eIrq> <sIrq> <csrOp_bin3> <csrAddr_hex3> <csrWdata_hex8> <trapEntry> <trapCause_hex8> <trapPc_hex8> <trapVal_hex8> <trapRet> <expRdata_hex8> <expIrqPend> <expIrqCause_hex8> <expMtvec_hex8> <expMepc_hex8>` -/
 def genCsrsVectors : List String := Id.run do
   let mut vecs : Array CsrUnitVec := #[]
   let push (v : CsrUnitVec) (arr : Array CsrUnitVec) := arr.push v
@@ -125,19 +127,26 @@ def genCsrsVectors : List String := Id.run do
   vecs := push { csrAddr := CSR_MSCRATCH } vecs
   vecs := push { trapReturn := true, csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSCRATCH, csrWdata := 0x11111111#32 } vecs
   vecs := push { csrAddr := CSR_MSTATUS } vecs
+  -- 4b. Simultaneous trapEntry + trapReturn (verifies trapEntry has strict priority over trapReturn)
+  vecs := push { csrOp := FUNCT3_CSRRW, csrAddr := CSR_MSTATUS, csrWdata := 0x00000008#32 } vecs
+  vecs := push { trapEntry := true, trapReturn := true,
+                 trapCause := 0x8000000B#32, trapPc := 0x00000088#32, trapVal := 0x12345678#32 } vecs
+  vecs := push { csrAddr := CSR_MSTATUS } vecs
+  vecs := push { csrAddr := CSR_MEPC } vecs
+  vecs := push { csrAddr := CSR_MCAUSE } vecs
 
-  -- 5. Seeded random CSR operations (256 cycles)
+  -- 5. Seeded random CSR operations (512 cycles, including simultaneous trapEntry + trapReturn)
   let mut g := Prng.init 0xC5200001
-  for idx in [:256] do
+  for idx in [:512] do
     let (addrIdx, g1) := g.nextNat csrAddrs.length
     let (opNat, g2) := g1.nextNat 8
     let (wdata, g3) := g2.nextBv32
     let (flags, g4) := g3.nextNat 64
     g := g4
     let addr := csrAddrs.getD addrIdx CSR_MSCRATCH
-    let rst := (idx == 200)
+    let rst := (idx == 200) || (idx == 400)
     let tEntry := (flags &&& 1) != 0 && !rst
-    let tRet := !tEntry && ((flags &&& 2) != 0) && !rst
+    let tRet := ((flags &&& 2) != 0) && !rst
     vecs := push {
       reset := rst
       timerIrq := (flags &&& 4) != 0
@@ -158,8 +167,9 @@ def genCsrsVectors : List String := Id.run do
   for v in vecs do
     let rdata := readCsr csrs v.csrAddr v.timerIrq v.extIrq v.swIrq
     let pend  := isIrqPending csrs v.timerIrq v.extIrq v.swIrq
+    let cause := selectIrqCause csrs v.timerIrq v.extIrq v.swIrq
     lines := lines.push
-      s!"{boolToBit v.reset} {boolToBit v.timerIrq} {boolToBit v.extIrq} {boolToBit v.swIrq} {bvToBin v.csrOp} {bvToHex v.csrAddr} {bvToHex v.csrWdata} {boolToBit v.trapEntry} {bvToHex v.trapCause} {bvToHex v.trapPc} {bvToHex v.trapVal} {boolToBit v.trapReturn} {bvToHex rdata} {boolToBit pend} {bvToHex csrs.mtvec} {bvToHex csrs.mepc}"
+      s!"{boolToBit v.reset} {boolToBit v.timerIrq} {boolToBit v.extIrq} {boolToBit v.swIrq} {bvToBin v.csrOp} {bvToHex v.csrAddr} {bvToHex v.csrWdata} {boolToBit v.trapEntry} {bvToHex v.trapCause} {bvToHex v.trapPc} {bvToHex v.trapVal} {boolToBit v.trapReturn} {bvToHex rdata} {boolToBit pend} {bvToHex cause} {bvToHex csrs.mtvec} {bvToHex csrs.mepc}"
     csrs := stepCsrs csrs v.reset v.csrAddr v.csrWdata v.csrOp
               v.trapEntry v.trapCause v.trapPc v.trapVal v.trapReturn
               v.timerIrq v.extIrq v.swIrq
@@ -215,11 +225,12 @@ def genCpuTrace : List String := Id.run do
     inputs := observe 11#5 inputs
 
   -- 5. Sub-word Loads (LB, LBU, LH, LHU, LW) and Sub-word Stores (SB, SH, SW) across byte offsets 0..3
-  let sampleWord : BitVec 32 := 0x817F8001#32
-  for off in [0#12, 1#12, 2#12, 3#12] do
-    for f3 in [0b000#3, 0b100#3, 0b001#3, 0b101#3, 0b010#3] do
-      inputs := push false (encI off 0#5 f3 12#5 OPCODE_LOAD) sampleWord false false false inputs
-      inputs := observe 12#5 inputs
+  -- Include both positive and negative byte-0 values to verify sign extension on LB at offset 0.
+  for sampleWord in [0x817F8001#32, 0x01807F81#32] do
+    for off in [0#12, 1#12, 2#12, 3#12] do
+      for f3 in [0b000#3, 0b100#3, 0b001#3, 0b101#3, 0b010#3] do
+        inputs := push false (encI off 0#5 f3 12#5 OPCODE_LOAD) sampleWord false false false inputs
+        inputs := observe 12#5 inputs
   -- Sub-word Stores (SB, SH, SW) with non-zero upper bytes in rs2 (x7 = 0xFFFFFAAA)
   for off in [0#12, 1#12, 2#12, 3#12] do
     inputs := push false (encS off 7#5 0#5 0b000#3) 0#32 false false false inputs -- SB
@@ -297,29 +308,62 @@ def genCpuTrace : List String := Id.run do
   inputs := push false (encCsr CSR_MCAUSE 0#5 FUNCT3_CSRRS 20#5) 0#32 false false false inputs
   inputs := observe 20#5 inputs
 
-  -- 9. Seeded random RV32I ALU/Load/Store/Branch stress sequence (500 cycles)
+  -- 9. Seeded random RV32I+Zicsr+IRQ full-ISA stress sequence (4,000 cycles, independent f3 & imm)
+  let csrAddrs : List (BitVec 12) :=
+    [CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MIP]
   let mut g := Prng.init 0x321C9001
-  for idx in [:500] do
-    let (kind, g1) := g.nextNat 5
+  for idx in [:4000] do
+    let (kind, g1) := g.nextNat 12
     let (r1n, g2) := g1.nextNat 32
     let (r2n, g3) := g2.nextNat 32
     let (rdn, g4) := g3.nextNat 32
-    let (immW, g5) := g4.nextBv32
-    let (dataIn, g6) := g5.nextBv32
-    g := g6
+    let (f3n, g5) := g4.nextNat 8
+    let (immW, g6) := g5.nextBv32
+    let (dataIn, g7) := g6.nextBv32
+    let (irqBits, g8) := g7.nextNat 32
+    g := g8
     let r1 := BitVec.ofNat 5 r1n
     let r2 := BitVec.ofNat 5 r2n
     let rd := BitVec.ofNat 5 rdn
-    let f3 := BitVec.ofNat 3 (immW.toNat % 8)
+    let f3 := BitVec.ofNat 3 f3n
     let inst : BitVec 32 :=
       match kind with
-      | 0 => encI (immW.truncate 12) r1 f3 rd OPCODE_I_TYPE
+      | 0 =>
+        let imm12 := if f3 == FUNCT3_SRL_SRA && (immW.toNat % 2 == 1)
+                     then (immW.truncate 12) ||| 0x400#12
+                     else (immW.truncate 12) &&& 0xBFF#12
+        encI imm12 r1 f3 rd OPCODE_I_TYPE
       | 1 => encR (if (immW.toNat &&& 1) == 1 then 0b0100000#7 else 0#7) r2 r1 f3 rd
-      | 2 => encI (immW.truncate 12) r1 (BitVec.ofNat 3 (immW.toNat % 6)) rd OPCODE_LOAD
-      | 3 => encS (immW.truncate 12) r2 r1 0b010#3
-      | _ => encB ((immW.truncate 13) &&& 0x1FFE#13) r2 r1 f3
-    let rst := (idx % 250 == 249)
-    inputs := push rst inst dataIn false false false inputs
+      | 2 =>
+        let lf3 := match f3n % 5 with
+                   | 0 => 0b000#3 | 1 => 0b001#3 | 2 => 0b010#3 | 3 => 0b100#3 | _ => 0b101#3
+        encI (immW.truncate 12) r1 lf3 rd OPCODE_LOAD
+      | 3 => encS (immW.truncate 12) r2 r1 (BitVec.ofNat 3 (f3n % 3))
+      | 4 =>
+        let bf3 := match f3n % 6 with
+                   | 0 => FUNCT3_BEQ | 1 => FUNCT3_BNE | 2 => FUNCT3_BLT
+                   | 3 => FUNCT3_BGE | 4 => FUNCT3_BLTU | _ => FUNCT3_BGEU
+        encB ((immW.truncate 13) &&& 0x1FFE#13) r2 r1 bf3
+      | 5 => encU (immW.truncate 20) rd OPCODE_LUI
+      | 6 => encU (immW.truncate 20) rd OPCODE_AUIPC
+      | 7 => encJ ((immW.truncate 21) &&& 0x1FFFFE#21) rd
+      | 8 => encI (immW.truncate 12) r1 0b000#3 rd OPCODE_JALR
+      | 9 =>
+        let cAddr := csrAddrs.getD (immW.toNat % csrAddrs.length) CSR_MSCRATCH
+        let cf3 := match f3n % 6 with
+                   | 0 => FUNCT3_CSRRW | 1 => FUNCT3_CSRRS | 2 => FUNCT3_CSRRC
+                   | 3 => FUNCT3_CSRRWI | 4 => FUNCT3_CSRRSI | _ => FUNCT3_CSRRCI
+        encCsr cAddr r1 cf3 rd
+      | 10 =>
+        let pImm := match f3n % 3 with
+                    | 0 => 0x000#12 | 1 => 0x001#12 | _ => 0x302#12
+        encCsr pImm 0#5 FUNCT3_PRIV 0#5
+      | _ => encFence
+    let rst := (idx % 500 == 499)
+    let tIrq := (irqBits == 1) || (irqBits == 4)
+    let eIrq := (irqBits == 2) || (irqBits == 4)
+    let sIrq := (irqBits == 3) || (irqBits == 4)
+    inputs := push rst inst dataIn tIrq eIrq sIrq inputs
 
   let mut st : Rv32iState := {}
   let mut lines : Array String := #[]

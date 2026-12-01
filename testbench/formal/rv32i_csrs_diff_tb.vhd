@@ -36,7 +36,7 @@ architecture behavior of rv32i_csrs_diff_tb is
     signal csr_addr : std_logic_vector(11 downto 0) := (others => '0');
     signal csr_wdata, trap_cause, trap_pc, trap_val : std_logic_vector(31 downto 0) := (others => '0');
     signal trap_entry, trap_return : std_logic := '0';
-    signal csr_rdata, mtvec_out, mepc_out : std_logic_vector(31 downto 0);
+    signal csr_rdata, irq_cause, mtvec_out, mepc_out : std_logic_vector(31 downto 0);
     signal irq_pending : std_logic;
 begin
     uut : rv32i_csrs
@@ -47,7 +47,7 @@ begin
             trap_entry => trap_entry, trap_cause => trap_cause,
             trap_pc => trap_pc, trap_val => trap_val, trap_return => trap_return,
             timer_irq_in => timer_irq, ext_irq_in => ext_irq, sw_irq_in => sw_irq,
-            irq_pending => irq_pending, irq_cause => open, mtvec_out => mtvec_out, mepc_out => mepc_out
+            irq_pending => irq_pending, irq_cause => irq_cause, mtvec_out => mtvec_out, mepc_out => mepc_out
         );
 
     stim_proc : process
@@ -67,6 +67,7 @@ begin
         variable v_tret     : std_logic;
         variable exp_rdata  : std_logic_vector(31 downto 0);
         variable exp_pend   : std_logic;
+        variable exp_cause  : std_logic_vector(31 downto 0);
         variable exp_mtvec  : std_logic_vector(31 downto 0);
         variable exp_mepc   : std_logic_vector(31 downto 0);
         variable hdr_tag    : string(1 to 2);
@@ -104,6 +105,7 @@ begin
                 read(l, v_tret);
                 hread(l, exp_rdata);
                 read(l, exp_pend);
+                hread(l, exp_cause);
                 hread(l, exp_mtvec);
                 hread(l, exp_mepc);
                 assert l'length = 0
@@ -127,16 +129,19 @@ begin
                 cycle := cycle + 1;
 
                 if csr_rdata /= exp_rdata or irq_pending /= exp_pend or
+                   irq_cause /= exp_cause or
                    mtvec_out /= exp_mtvec or mepc_out /= exp_mepc then
                     if failures < 20 then
                         report "MISMATCH at cycle " & integer'image(cycle) &
                                " addr=" & to_hstring(v_addr) &
                                " | exp rdata=" & to_hstring(exp_rdata) &
                                " pend=" & std_logic'image(exp_pend) &
+                               " cause=" & to_hstring(exp_cause) &
                                " mtvec=" & to_hstring(exp_mtvec) &
                                " mepc=" & to_hstring(exp_mepc) &
                                " | got rdata=" & to_hstring(csr_rdata) &
                                " pend=" & std_logic'image(irq_pending) &
+                               " cause=" & to_hstring(irq_cause) &
                                " mtvec=" & to_hstring(mtvec_out) &
                                " mepc=" & to_hstring(mepc_out)
                             severity error;

@@ -42,12 +42,12 @@ def genDecodeVectors : List String := Id.run do
   for bit in [:16] do
     insts := insts.push (1#16 <<< bit)
     insts := insts.push (~~~(1#16 <<< bit))
-  -- All 18 standard C-instructions with varied dest/jump
+  -- All 18 standard C-instructions with full 8x8 dest x jump cross-product
   for c in standardComps do
     for a in [false, true] do
       for dNat in [:8] do
-        let jNat := dNat
-        insts := insts.push (mkCInstr a c (BitVec.ofNat 3 dNat) (BitVec.ofNat 3 jNat))
+        for jNat in [:8] do
+          insts := insts.push (mkCInstr a c (BitVec.ofNat 3 dNat) (BitVec.ofNat 3 jNat))
   -- Random instructions
   let mut g := Prng.init 0xDEC0DE16
   for _ in [:512] do
