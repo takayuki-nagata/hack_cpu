@@ -38,10 +38,22 @@ begin
         variable exp_a    : std_logic;
         variable exp_c    : std_logic_vector(0 to 5);
         variable exp_d    : std_logic_vector(0 to 2);
-        variable exp_j    : std_logic_vector(0 to 2);
-        variable count    : integer := 0;
-        variable failures : integer := 0;
+        variable exp_j     : std_logic_vector(0 to 2);
+        variable hdr_tag   : string(1 to 2);
+        variable exp_count : integer := 0;
+        variable count     : integer := 0;
+        variable failures  : integer := 0;
     begin
+        assert not endfile(vec_file)
+            report "FAIL: hack_decode.vec is empty (missing V1 header)"
+            severity failure;
+        readline(vec_file, l);
+        read(l, hdr_tag);
+        read(l, exp_count);
+        assert hdr_tag = "V1" and exp_count > 0 and l'length = 0
+            report "FAIL: hack_decode.vec has invalid header"
+            severity failure;
+
         while not endfile(vec_file) loop
             readline(vec_file, l);
             if l'length > 0 then
@@ -52,6 +64,9 @@ begin
                 read(l, exp_c);
                 read(l, exp_d);
                 read(l, exp_j);
+                assert l'length = 0
+                    report "FAIL: unexpected trailing columns at line " & integer'image(count + 1)
+                    severity failure;
 
                 instruction <= v_inst;
                 wait for 1 ns;
@@ -70,6 +85,11 @@ begin
                 end if;
             end if;
         end loop;
+
+        assert count > 0 and count = exp_count
+            report "FAIL: hack_decode_diff_tb vector count mismatch (expected " &
+                   integer'image(exp_count) & ", read " & integer'image(count) & ")"
+            severity failure;
 
         if failures = 0 then
             report "PASS: hack_decode_diff_tb matched Lean 4 golden model on all " &

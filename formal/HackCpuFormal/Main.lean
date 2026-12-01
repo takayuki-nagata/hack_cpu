@@ -3,7 +3,8 @@ import HackCpuFormal.Rv32i.Vectors
 import HackCpuFormal.Unified.Vectors
 
 private def writeLines (path : System.FilePath) (lines : List String) : IO Unit := do
-  let content := String.intercalate "\n" lines ++ "\n"
+  let header := s!"V1 {lines.length}"
+  let content := String.intercalate "\n" (header :: lines) ++ "\n"
   IO.FS.writeFile path content
   IO.println s!"  wrote {path} ({lines.length} vectors)"
 

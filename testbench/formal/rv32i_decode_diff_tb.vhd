@@ -47,10 +47,22 @@ begin
         variable exp_f7   : std_logic_vector(6 downto 0);
         variable exp_imm  : std_logic_vector(31 downto 0);
         variable exp_csr  : std_logic_vector(11 downto 0);
-        variable exp_uimm : std_logic_vector(31 downto 0);
-        variable count    : integer := 0;
-        variable failures : integer := 0;
+        variable exp_uimm  : std_logic_vector(31 downto 0);
+        variable hdr_tag   : string(1 to 2);
+        variable exp_count : integer := 0;
+        variable count     : integer := 0;
+        variable failures  : integer := 0;
     begin
+        assert not endfile(vec_file)
+            report "FAIL: rv32i_decode.vec is empty (missing V1 header)"
+            severity failure;
+        readline(vec_file, l);
+        read(l, hdr_tag);
+        read(l, exp_count);
+        assert hdr_tag = "V1" and exp_count > 0 and l'length = 0
+            report "FAIL: rv32i_decode.vec has invalid header"
+            severity failure;
+
         while not endfile(vec_file) loop
             readline(vec_file, l);
             if l'length > 0 then
@@ -64,6 +76,9 @@ begin
                 hread(l, exp_imm);
                 hread(l, exp_csr);
                 hread(l, exp_uimm);
+                assert l'length = 0
+                    report "FAIL: unexpected trailing columns at line " & integer'image(count + 1)
+                    severity failure;
 
                 instruction <= v_inst;
                 wait for 1 ns;
@@ -83,6 +98,11 @@ begin
                 end if;
             end if;
         end loop;
+
+        assert count > 0 and count = exp_count
+            report "FAIL: rv32i_decode_diff_tb vector count mismatch (expected " &
+                   integer'image(exp_count) & ", read " & integer'image(count) & ")"
+            severity failure;
 
         if failures = 0 then
             report "PASS: rv32i_decode_diff_tb matched Lean 4 golden model on all " &
