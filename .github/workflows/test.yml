@@ -20,7 +20,10 @@ jobs:
       - name: Install GHDL, Make, Python3, QEMU, and RISC-V GCC Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y ghdl make python3 qemu-system-misc gcc-riscv64-linux-gnu || sudo apt-get install -y ghdl make python3 qemu-system-misc gcc-riscv64-unknown-elf
+          sudo apt-get install -y ghdl make python3 gcc-riscv64-linux-gnu || sudo apt-get install -y ghdl make python3 gcc-riscv64-unknown-elf
+          # qemu-system-riscv32 ships in qemu-system-riscv on Ubuntu 24.04+, in qemu-system-misc on older releases
+          sudo apt-get install -y qemu-system-riscv || sudo apt-get install -y qemu-system-misc
+          qemu-system-riscv32 --version
 
       - name: Execute All Test Suites
         run: make test
