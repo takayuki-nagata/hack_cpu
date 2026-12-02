@@ -300,7 +300,7 @@ def run_tests(test_filter=None):
 
 
 def run_negative_self_tests():
-    print("[INFO] Running F-01/RE-05 negative self-tests (positive control + empty hex + signature/sim failure checks)...")
+    print("[INFO] Running negative self-tests (positive control + empty hex + signature/sim failure checks)...")
     add_test = os.path.join(ARCH_TEST_DIR, "tests", "rv32i", "I", "I-add-00.S")
     sub_test = os.path.join(ARCH_TEST_DIR, "tests", "rv32i", "I", "I-sub-00.S")
     for sample in (add_test, sub_test):

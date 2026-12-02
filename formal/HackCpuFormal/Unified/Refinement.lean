@@ -479,7 +479,7 @@ theorem unified_runs_rv32i_rom_identically (rom : Rv32i.Rom)
     simp only [Unified.runMachine, Rv32i.runMachine]
     exact ⟨hrun.1, hrun.2.1, hrun.2.2.1.trans hRam0⟩
 
-/-- Multi-cycle IRQ-aware machine-level bisimulation in latched `.rv32i` mode (RE-07). -/
+/-- Multi-cycle IRQ-aware machine-level bisimulation in latched `.rv32i` mode. -/
 theorem unified_runMachineWithIrqs_rv32i_latched (rom : Rv32i.Rom)
     (irqs : List (Bool × Bool × Bool)) (m : Unified.Machine)
     (hLatched : m.cpu.modeDet = { latched := some .rv32i }) :
@@ -509,7 +509,7 @@ theorem unified_runMachineWithIrqs_rv32i_latched (rom : Rv32i.Rom)
     simp only [Unified.runMachineWithIrqs, Rv32i.runMachineWithIrqs]
     exact ⟨ih'.1, ih'.2.1, ih'.2.2.1.trans hRam, ih'.2.2.2⟩
 
-/-- **End-to-End IRQ-Aware RV32I Whole-Program Bisimulation Theorem (RE-07)**:
+/-- **End-to-End IRQ-Aware RV32I Whole-Program Bisimulation Theorem**:
     For any RV32I ROM `rom` whose entry instruction at `PC = 0` satisfies `isRiscvFirstInstr (rom 0#30) = true`,
     and any per-cycle external interrupt trace `irqs : List (Bool × Bool × Bool)`,
     executing `Unified.runMachineWithIrqs` from reset produces the exact same RV32I CPU state

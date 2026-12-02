@@ -223,7 +223,7 @@ def genCpuTrace : List String := Id.run do
   for (f7, f3) in rSpecs do
     inputs := push false (encR f7 2#5 1#5 f3 11#5) 0#32 false false false inputs
     inputs := observe 11#5 inputs
-  -- Non-RV32I funct7 (e.g. M-extension MUL funct7=0000001) and reserved encodings must be strict NOPs (RE-02/RE-03)
+  -- Non-RV32I funct7 (e.g. M-extension MUL funct7=0000001) and reserved encodings must be strict NOPs
   inputs := push false (encR 0b0000001#7 2#5 1#5 FUNCT3_ADD_SUB 11#5) 0#32 false false false inputs
   inputs := observe 11#5 inputs
   -- Read non-zero CSR_MISA (0x40000100) with reserved funct3=100: x11 must NOT become 0x40000100
@@ -243,7 +243,7 @@ def genCpuTrace : List String := Id.run do
   inputs := observe 11#5 inputs
   inputs := push false (encB 0x010#13 1#5 1#5 0b010#3) 0#32 false false false inputs
   inputs := push false (encB 0x010#13 1#5 1#5 0b011#3) 0#32 false false false inputs
-  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd or rs1 individually, and unknown PRIV imm=0x102) (RE2-01)
+  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd or rs1 individually, and unknown PRIV imm=0x102)
   inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- ECALL rs1!=0
   inputs := push false (encCsr 0x000#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- ECALL rd!=0
   inputs := push false (encCsr 0x001#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- EBREAK rs1!=0
@@ -337,7 +337,7 @@ def genCpuTrace : List String := Id.run do
   inputs := observe 20#5 inputs
 
   -- 9. Seeded random RV32I+Zicsr+IRQ full-ISA stress sequence (4,000 cycles, independent f3 & imm,
-  --    periodic MIE/mie re-enable for RE-01 interrupt preemption coverage, and ~1/13 reserved-encoding fuzzing for RE-03)
+  --    periodic MIE/mie re-enable for interrupt preemption coverage, and ~1/13 reserved-encoding fuzzing)
   let csrAddrs : List (BitVec 12) :=
     [CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MIP]
   let validOpcodes : List (BitVec 7) :=

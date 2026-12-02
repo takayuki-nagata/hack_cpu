@@ -54,7 +54,7 @@ private def isStdAxiom (ax : Name) : Bool :=
 Transitively inspect every project-module constant reachable from `e` and return `true`
 if any such constant uses `@[implemented_by]`, `@[extern]`, `unsafe`/`partial`, or is
 not a regular definition/theorem (e.g. `opaque` or `axiom`).
-Closes the RE3-01 `@[implemented_by]` bypass against `Lean.Meta.evalExpr`.
+Closes the `@[implemented_by]` bypass against `Lean.Meta.evalExpr`.
 -/
 private partial def hasUntrustedProjectDeps (env : Environment) (e : Expr)
     (visited : Std.HashSet Name := {}) : Bool × Std.HashSet Name := Id.run do
@@ -114,10 +114,10 @@ private def pathToModuleName (formalDir : System.FilePath) (filePath : System.Fi
 -- Compile-time axiom, `sorry`, and unimported-module audit over every declaration
 -- in `HackCpuFormal`.
 -- 1. Verifies that every `.lean` file under `formal/HackCpuFormal/` is imported into
---    the audited environment (RE2-02).
+--    the audited environment.
 -- 2. Verifies that no project constant reachable from a `bv_decide` axiom's LHS uses
---    `@[implemented_by]`, `@[extern]`, `unsafe`, or `opaque` (RE3-01), then evaluates
---    `verifyBVExpr e c` to `true` at audit time (RE2-02).
+--    `@[implemented_by]`, `@[extern]`, `unsafe`, or `opaque`, then evaluates
+--    `verifyBVExpr e c` to `true` at audit time.
 -- 3. Fails the build if any declaration depends on `sorryAx` or any disallowed axiom.
 #eval show MetaM Unit from do
   let env ← getEnv
@@ -276,7 +276,7 @@ private def nonLeanTerms : List String := [
 
 -- Dynamically parse `<repoRoot>/README.md` (resolved from Audit.lean's source path,
 -- independent of working directory) across the ENTIRE document and verify that every
--- Lean identifier exists in the environment and no `{a,b}` / `*` shorthand is used (RE2-03).
+-- Lean identifier exists in the environment and no `{a,b}` / `*` shorthand is used.
 #eval show CoreM Unit from do
   let env ← getEnv
   let (_, _, repoRoot) ← resolveAuditPaths

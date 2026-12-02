@@ -139,7 +139,7 @@ def genUnifiedTrace : List String := Id.run do
   inputs := observeRv 8#5 inputs
   inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- MRET
   inputs := observeRv 8#5 inputs
-  -- Reserved RV32I/SYSTEM encodings in Unified mode (RE-02/RE-03): must execute strictly as NOPs
+  -- Reserved RV32I/SYSTEM encodings in Unified mode: must execute strictly as NOPs
   inputs := push false (encR 0b0000001#7 3#5 1#5 FUNCT3_ADD_SUB 5#5) 0#32 false false false inputs -- MUL funct7=1
   inputs := observeRv 5#5 inputs
   inputs := push false (encCsr CSR_MISA 1#5 0b100#3 5#5) 0#32 false false false inputs -- SYSTEM funct3=100 reading misa
@@ -154,7 +154,7 @@ def genUnifiedTrace : List String := Id.run do
   inputs := push false (encI 0x010#12 0#5 0b001#3 5#5 OPCODE_JALR) 0#32 false false false inputs -- invalid JALR
   inputs := observeRv 5#5 inputs
   inputs := push false (encB 0x010#13 1#5 1#5 0b010#3) 0#32 false false false inputs -- invalid BRANCH
-  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd or rs1 individually, and unknown PRIV imm=0x102) (RE2-01)
+  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd or rs1 individually, and unknown PRIV imm=0x102)
   inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- ECALL rs1!=0
   inputs := push false (encCsr 0x000#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- ECALL rd!=0
   inputs := push false (encCsr 0x001#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- EBREAK rs1!=0
@@ -220,7 +220,7 @@ def genUnifiedTrace : List String := Id.run do
   -- === Scenario D: Seeded Dual-Mode Randomized Stress Trace (10,000 cycles) ===
   -- Alternates between RV32I and Hack sessions across periodic resets, exercising all RV32I
   -- instruction families (R/I/LOAD/STORE/BRANCH/LUI/AUIPC/JAL/JALR/FENCE/CSR/PRIV), periodic
-  -- MIE/mie re-enable for RE-01 interrupt preemption, ~1/13 reserved-encoding fuzzing (RE-03),
+  -- MIE/mie re-enable for interrupt preemption, ~1/13 reserved-encoding fuzzing,
   -- reset-during-store suppression, and full 16-bit Hack space (including reserved comps & A[15]=1).
   let csrAddrs : List (BitVec 12) :=
     [CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MIP]
@@ -313,7 +313,7 @@ def genUnifiedTrace : List String := Id.run do
                         | 0 => 0x000#12 | 1 => 0x001#12 | _ => 0x302#12
             encCsr pImm 0#5 FUNCT3_PRIV 0#5
           | 11 => encFence
-          | _ => -- Valid opcode + random upper 25 bits (RE-03 reserved-encoding fuzzing)
+          | _ => -- Valid opcode + random upper 25 bits (reserved-encoding fuzzing)
             let op := validOpcodes.getD (r1n % validOpcodes.length) OPCODE_R_TYPE
             (immW.extractLsb' 7 25) ++ op
         inputs := push false inst dataIn tIrq eIrq sIrq inputs

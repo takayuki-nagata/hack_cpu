@@ -237,7 +237,7 @@ def embedHackRom (rom : Hack.Rom) : UnifiedRom :=
 def embedRv32iRom (rom : Rv32i.Rom) : UnifiedRom :=
   fun pc => rom (Rv32i.wordIndex pc)
 
-/-- Unified Data-Bus Mapping Convention (F-13):
+/-- Unified Data-Bus Mapping Convention:
     A 15-bit Hack word address `a15` maps to byte address `a15 << 1` on a shared 32-bit
     little-endian byte-addressed RAM (`Rv32i.Mem`), occupying either the lower halfword
     (even `a15`) or upper halfword (odd `a15`) of word `a15[14:1]`.
@@ -267,7 +267,7 @@ theorem projectHackRam_write_eq (mem : Rv32i.Mem) (a15 : BitVec 15) (val : BitVe
   cases (hackWordToByteAddr a15).getLsbD 1 <;> simp <;> bv_decide
 
 /-- Updating a 16-bit Hack word at `a` in a unified 32-bit byte-strobed RAM preserves all other
-    projected Hack RAM addresses `b ≠ a`, even when `a` and `b` share the same 32-bit word (RE-07). -/
+    projected Hack RAM addresses `b ≠ a`, even when `a` and `b` share the same 32-bit word. -/
 theorem projectHackRam_write_ne (mem : Rv32i.Mem) (a b : BitVec 15) (val : BitVec 16)
     (hne : a ≠ b) :
     projectHackRamFromUnifiedMem (writeHackWordToUnifiedMem mem a val) b =

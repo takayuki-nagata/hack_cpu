@@ -230,7 +230,7 @@ def updateRam (ram : Ram) (addr : BitVec 15) (val : BitVec 16) : Ram :=
   fun a => if a == addr then val else ram a
 
 /-- Read the ROM instruction at `pc`, defaulting to `0#16` (`@0`) if out of bounds.
-    Note (F-08): The standalone hardware `pc` pin is 15-bit (`pcReg.truncate 15`, addressing
+    Note: The standalone hardware `pc` pin is 15-bit (`pcReg.truncate 15`, addressing
     32K words `0x0000..0x7FFF`). Whole-machine equivalence between `Hack.Machine` and physical
     32K ROM hardware therefore assumes `rom.length ≤ 32768` and `pcReg.toNat < 32768`
     (no execution past `0x7FFF`). -/

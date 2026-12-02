@@ -801,7 +801,7 @@ theorem step_encode_mret (s : Rv32iState) (dataIn : BitVec 32)
   refine ⟨rfl, rfl, ?_⟩
   simpa using hmret
 
-/-- `step` preserves the `mepcAligned` (`mepc[1:0] = 0`) invariant on every cycle (RE-06). -/
+/-- `step` preserves the `mepcAligned` (`mepc[1:0] = 0`) invariant on every cycle. -/
 theorem step_preserves_mepc_aligned (s : Rv32iState) (inp : Rv32iInput)
     (h : mepcAligned s.csrs) :
     mepcAligned (step s inp).csrs := by
@@ -810,7 +810,7 @@ theorem step_preserves_mepc_aligned (s : Rv32iState) (inp : Rv32iInput)
   · exact mepcAligned_default
   · exact stepCsrs_preserves_mepcAligned s.csrs false _ _ _ _ _ _ _ _ _ _ _ h
 
-/-- Per-instruction `step` specification for `BEQ rs1, rs2, imm12` (RE-07). -/
+/-- Per-instruction `step` specification for `BEQ rs1, rs2, imm12`. -/
 theorem step_encode_beq (s : Rv32iState) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.branch .beq rs1 rs2 imm12).encode, dataIn := dataIn, reset := false }
@@ -830,7 +830,7 @@ theorem step_encode_beq (s : Rv32iState) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD, OPCODE_STORE,
         OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
-/-- Per-instruction `step` specification for `LW rd, imm12(rs1)` (RE-07). -/
+/-- Per-instruction `step` specification for `LW rd, imm12(rs1)`. -/
 theorem step_encode_lw (s : Rv32iState) (rd rs1 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.load .word rd rs1 imm12).encode, dataIn := dataIn, reset := false }
@@ -848,7 +848,7 @@ theorem step_encode_lw (s : Rv32iState) (rd rs1 : BitVec 5) (imm12 : BitVec 12) 
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD, OPCODE_STORE,
         OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
-/-- Per-instruction `step` specification for `SW rs2, imm12(rs1)` (RE-07). -/
+/-- Per-instruction `step` specification for `SW rs2, imm12(rs1)`. -/
 theorem step_encode_sw (s : Rv32iState) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.store .word rs1 rs2 imm12).encode, dataIn := dataIn, reset := false }
@@ -868,7 +868,7 @@ theorem step_encode_sw (s : Rv32iState) (rs1 rs2 : BitVec 5) (imm12 : BitVec 12)
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD, OPCODE_STORE,
         OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
-/-- Per-instruction `step` specification for `SLLI rd, rs1, shamt` (RE-07). -/
+/-- Per-instruction `step` specification for `SLLI rd, rs1, shamt`. -/
 theorem step_encode_slli (s : Rv32iState) (rd rs1 shamt : BitVec 5) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.immAlu (.slli shamt) rd rs1).encode, dataIn := dataIn, reset := false }
@@ -892,7 +892,7 @@ theorem step_encode_slli (s : Rv32iState) (rd rs1 shamt : BitVec 5) (dataIn : Bi
         ALU_ADD, ALU_SUB, ALU_SLL, FUNCT3_ADD_SUB, FUNCT3_SLL,
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
-/-- Per-instruction `step` specification for `SLT rd, rs1, rs2` (RE-07). -/
+/-- Per-instruction `step` specification for `SLT rd, rs1, rs2`. -/
 theorem step_encode_slt (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.regAlu .slt rd rs1 rs2).encode, dataIn := dataIn, reset := false }
@@ -908,7 +908,7 @@ theorem step_encode_slt (s : Rv32iState) (rd rs1 rs2 : BitVec 5) (dataIn : BitVe
         ALU_ADD, ALU_SUB, ALU_SLL, ALU_SLT, FUNCT3_ADD_SUB, FUNCT3_SLL, FUNCT3_SLT, FUNCT3_SRL_SRA,
         OPCODE_R_TYPE, OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
-/-- Per-instruction `step` specification for `CSRRS rd, csr, rs1` (RE-07). -/
+/-- Per-instruction `step` specification for `CSRRS rd, csr, rs1`. -/
 theorem step_encode_csrrs (s : Rv32iState) (rd rs1 : BitVec 5) (csr : BitVec 12) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.csrReg .rs rd rs1 csr).encode, dataIn := dataIn, reset := false }
@@ -925,7 +925,7 @@ theorem step_encode_csrrs (s : Rv32iState) (rd rs1 : BitVec 5) (csr : BitVec 12)
         OPCODE_R_TYPE, OPCODE_I_TYPE, OPCODE_LUI, OPCODE_AUIPC, OPCODE_LOAD,
         OPCODE_JALR, OPCODE_JAL, OPCODE_BRANCH, OPCODE_SYSTEM]
 
-/-- Per-instruction `step` specification for `EBREAK` (RE-07). -/
+/-- Per-instruction `step` specification for `EBREAK`. -/
 theorem step_encode_ebreak (s : Rv32iState) (dataIn : BitVec 32)
     (hnoirq : isIrqPending s.csrs false false false = false) :
     let inp : Rv32iInput := { instr := (Instr.system .ebreak).encode, dataIn := dataIn, reset := false }
@@ -937,7 +937,7 @@ theorem step_encode_ebreak (s : Rv32iState) (dataIn : BitVec 32)
   simp only [Instr.encode, SysPrivOp.toCsrField, step, hnoirq, hop, hcsr, hrs1, hf3, hrd]
   simp [stepCsrs, OPCODE_SYSTEM, FUNCT3_PRIV]
 
-/-- **Reserved / Unmapped Instruction Strict NOP Theorem (RE-02)**:
+/-- **Reserved / Unmapped Instruction Strict NOP Theorem**:
     Any 32-bit word for which `Instr.decode? word = none` (unknown opcode, invalid `funct7`
     for R-type or I-type shifts, invalid `LOAD`/`STORE`/`BRANCH`/`JALR` `funct3`, reserved
     `SYSTEM funct3 = 100`, or `ECALL`/`EBREAK`/`MRET` with non-zero `rd`/`rs1`) suppresses
