@@ -243,11 +243,14 @@ def genCpuTrace : List String := Id.run do
   inputs := observe 11#5 inputs
   inputs := push false (encB 0x010#13 1#5 1#5 0b010#3) 0#32 false false false inputs
   inputs := push false (encB 0x010#13 1#5 1#5 0b011#3) 0#32 false false false inputs
-  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd/rs1, and unknown PRIV imm=0x102)
-  inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
-  inputs := push false (encCsr 0x001#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs
-  inputs := push false (encCsr 0x302#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
-  inputs := push false (encCsr 0x102#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs
+  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd or rs1 individually, and unknown PRIV imm=0x102) (RE2-01)
+  inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- ECALL rs1!=0
+  inputs := push false (encCsr 0x000#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- ECALL rd!=0
+  inputs := push false (encCsr 0x001#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- EBREAK rs1!=0
+  inputs := push false (encCsr 0x001#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- EBREAK rd!=0
+  inputs := push false (encCsr 0x302#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- MRET rs1!=0
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- MRET rd!=0
+  inputs := push false (encCsr 0x102#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- unknown PRIV imm
 
   -- 5. Sub-word Loads (LB, LBU, LH, LHU, LW) and Sub-word Stores (SB, SH, SW) across byte offsets 0..3
   -- Include both positive and negative byte-0 values to verify sign extension on LB at offset 0.

@@ -154,8 +154,13 @@ def genUnifiedTrace : List String := Id.run do
   inputs := push false (encI 0x010#12 0#5 0b001#3 5#5 OPCODE_JALR) 0#32 false false false inputs -- invalid JALR
   inputs := observeRv 5#5 inputs
   inputs := push false (encB 0x010#13 1#5 1#5 0b010#3) 0#32 false false false inputs -- invalid BRANCH
-  inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- ECALL with rs1!=0
-  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- MRET with rd!=0
+  -- Invalid PRIV (ECALL/EBREAK/MRET with non-zero rd or rs1 individually, and unknown PRIV imm=0x102) (RE2-01)
+  inputs := push false (encCsr 0x000#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- ECALL rs1!=0
+  inputs := push false (encCsr 0x000#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- ECALL rd!=0
+  inputs := push false (encCsr 0x001#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- EBREAK rs1!=0
+  inputs := push false (encCsr 0x001#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- EBREAK rd!=0
+  inputs := push false (encCsr 0x302#12 1#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- MRET rs1!=0
+  inputs := push false (encCsr 0x302#12 0#5 FUNCT3_PRIV 1#5) 0#32 false false false inputs -- MRET rd!=0
   inputs := push false (encCsr 0x102#12 0#5 FUNCT3_PRIV 0#5) 0#32 false false false inputs -- unknown PRIV imm
 
   -- === Scenario A2: Boot directly with OPCODE_SYSTEM (CSRRSI x0, mstatus, 8) ===
