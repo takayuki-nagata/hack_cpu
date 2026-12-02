@@ -50,6 +50,55 @@ private def isStdAxiom (ax : Name) : Bool :=
   ax == ``Classical.choice ||
   ax == ``Quot.sound
 
+/--
+Transitively inspect every project-module constant reachable from `e` and return `true`
+if any such constant uses `@[implemented_by]`, `@[extern]`, `unsafe`/`partial`, or is
+not a regular definition/theorem (e.g. `opaque` or `axiom`).
+Closes the RE3-01 `@[implemented_by]` bypass against `Lean.Meta.evalExpr`.
+-/
+private partial def hasUntrustedProjectDeps (env : Environment) (e : Expr)
+    (visited : Std.HashSet Name := {}) : Bool × Std.HashSet Name := Id.run do
+  let mut vis := visited
+  for c in e.getUsedConstants do
+    if vis.contains c then
+      continue
+    vis := vis.insert c
+    if isProjectDecl env c then
+      if (Lean.Compiler.getImplementedBy? env c).isSome then
+        return (true, vis)
+      if isExtern env c then
+        return (true, vis)
+      match env.find? c with
+      | some (.defnInfo val) =>
+        if val.safety != .safe then
+          return (true, vis)
+        let (bad, vis') := hasUntrustedProjectDeps env val.value vis
+        vis := vis'
+        if bad then
+          return (true, vis)
+      | some (.thmInfo val) =>
+        let (bad, vis') := hasUntrustedProjectDeps env val.value vis
+        vis := vis'
+        if bad then
+          return (true, vis)
+      | _ =>
+        return (true, vis)
+  return (false, vis)
+
+/-- Resolve `(pkgDir, formalDir, repoRoot)` from `Audit.lean`'s canonical real path
+    so both `lake build` (absolute path) and `lake env lean HackCpuFormal/Audit.lean`
+    (relative path) work independent of working directory. -/
+private def resolveAuditPaths : CoreM (System.FilePath × System.FilePath × System.FilePath) := do
+  let rawPath := System.FilePath.mk (← getFileName)
+  let auditFile ← IO.FS.realPath rawPath
+  let some pkgDir := auditFile.parent
+    | throwError s!"[audit] Could not determine parent directory of {auditFile}"
+  let some formalDir := pkgDir.parent
+    | throwError s!"[audit] Could not determine formal/ directory from {pkgDir}"
+  let some repoRoot := formalDir.parent
+    | throwError s!"[audit] Could not determine repository root from {formalDir}"
+  return (pkgDir, formalDir, repoRoot)
+
 /-- Convert a `.lean` file path under `formal/` into its Lean module `Name`. -/
 private def pathToModuleName (formalDir : System.FilePath) (filePath : System.FilePath) : Option Name :=
   let base := formalDir.toString
@@ -66,17 +115,14 @@ private def pathToModuleName (formalDir : System.FilePath) (filePath : System.Fi
 -- in `HackCpuFormal`.
 -- 1. Verifies that every `.lean` file under `formal/HackCpuFormal/` is imported into
 --    the audited environment (RE2-02).
--- 2. Evaluates every `bv_decide` native axiom's `verifyBVExpr e c` LHS to `true` at
---    audit time (closing type-shape-spoofed axioms, RE2-02).
+-- 2. Verifies that no project constant reachable from a `bv_decide` axiom's LHS uses
+--    `@[implemented_by]`, `@[extern]`, `unsafe`, or `opaque` (RE3-01), then evaluates
+--    `verifyBVExpr e c` to `true` at audit time (RE2-02).
 -- 3. Fails the build if any declaration depends on `sorryAx` or any disallowed axiom.
 #eval show MetaM Unit from do
   let env ← getEnv
   -- Step 1: Check that every `.lean` file under `formal/HackCpuFormal/` is imported
-  let auditFile := System.FilePath.mk (← getFileName)
-  let some pkgDir := auditFile.parent
-    | throwError s!"[audit-modules] Could not determine parent directory of {auditFile}"
-  let some formalDir := pkgDir.parent
-    | throwError s!"[audit-modules] Could not determine formal/ directory from {pkgDir}"
+  let (pkgDir, formalDir, _) ← resolveAuditPaths
   let allFiles ← pkgDir.walkDir
   let importedMods := env.header.moduleNames
   let mut unimported : Array Name := #[]
@@ -113,10 +159,13 @@ private def pathToModuleName (formalDir : System.FilePath) (filePath : System.Fi
           | none => pure false
           | some lhs =>
             let evaluated ←
-              try
-                unsafe Lean.Meta.evalExpr Bool (mkConst ``Bool) lhs
-              catch _ =>
+              if (hasUntrustedProjectDeps env lhs).1 then
                 pure false
+              else
+                try
+                  unsafe Lean.Meta.evalExpr Bool (mkConst ``Bool) lhs
+                catch _ =>
+                  pure false
             bvCache := bvCache.insert ax evaluated
             pure evaluated
       if ok then
@@ -230,13 +279,7 @@ private def nonLeanTerms : List String := [
 -- Lean identifier exists in the environment and no `{a,b}` / `*` shorthand is used (RE2-03).
 #eval show CoreM Unit from do
   let env ← getEnv
-  let auditFile := System.FilePath.mk (← getFileName)
-  let some pkgDir := auditFile.parent
-    | throwError s!"[audit-readme] Could not determine parent directory of {auditFile}"
-  let some formalDir := pkgDir.parent
-    | throwError s!"[audit-readme] Could not determine formal/ directory from {pkgDir}"
-  let some repoRoot := formalDir.parent
-    | throwError s!"[audit-readme] Could not determine repository root from {formalDir}"
+  let (_, _, repoRoot) ← resolveAuditPaths
   let readmePath := repoRoot / "README.md"
   let content ← IO.FS.readFile readmePath
   let prose := stripFencedBlocks content
